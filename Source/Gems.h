@@ -205,10 +205,10 @@ inline juce::Image render (int type, int size)
                 case Prism: // opal: milky and translucent, with small soft flashes of colour
                 {
                     c = mix (rgb (0xc9d3e2), rgb (0xf4f3f8), f);
-                    const float mask = juce::jmax (0.0f, fbm ({ p.x * 3.4f + 11.0f, p.y * 3.4f, p.z * 3.4f }) - 0.56f) * 3.2f;
+                    const float mask = juce::jmax (0.0f, fbm ({ p.x * 2.6f + 11.0f, p.y * 2.6f, p.z * 2.6f }) - 0.5f) * 3.6f;
                     const float hue = std::fmod (fbm ({ p.x * 1.6f, p.y * 1.6f + 3.0f, p.z * 1.6f }) * 1.6f + nx * 0.15f, 1.0f);
-                    const auto fire = juce::Colour::fromHSV (hue, 0.55f, 1.0f, 1.0f);
-                    c = mix (c, { fire.getFloatRed(), fire.getFloatGreen(), fire.getFloatBlue() }, juce::jlimit (0.0f, 0.55f, mask));
+                    const auto fire = juce::Colour::fromHSV (hue, 0.62f, 1.0f, 1.0f);
+                    c = mix (c, { fire.getFloatRed(), fire.getFloatGreen(), fire.getFloatBlue() }, juce::jlimit (0.0f, 0.7f, mask));
                     break;
                 }
                 case Swarm: // labradorite: grey stone with a blue-green flash

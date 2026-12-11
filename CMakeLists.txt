@@ -13,9 +13,9 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 
 juce_add_plugin(Loadout
-    COMPANY_NAME "YourName"
-    BUNDLE_ID "com.yourname.loadout"
-    PLUGIN_MANUFACTURER_CODE Ynme        # 4 chars, at least one uppercase - change to your own
+    COMPANY_NAME "BdV"
+    BUNDLE_ID "com.bdv.loadout"
+    PLUGIN_MANUFACTURER_CODE BdVs        # 4 chars, unique to BdV
     PLUGIN_CODE Ldot                     # 4 chars, unique per plug-in
     FORMATS AU VST3 Standalone
     PRODUCT_NAME "Loadout"
@@ -26,9 +26,14 @@ juce_add_plugin(Loadout
     VST3_CATEGORIES Fx
     COPY_PLUGIN_AFTER_BUILD TRUE)        # installs into ~/Library/Audio/Plug-Ins
 
+# Stone images: any PNG in Resources/stones is used in place of the built-in renderer
+file(GLOB STONE_IMAGES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/stones/*.png)
+
 juce_add_binary_data(LoadoutData SOURCES
+    ${STONE_IMAGES}
     Resources/fonts/Silkscreen-Regular.ttf
-    Resources/fonts/VT323-Regular.ttf)
+    Resources/fonts/VT323-Regular.ttf
+    Resources/signature.png)
 
 target_sources(Loadout PRIVATE
     Source/PluginProcessor.cpp

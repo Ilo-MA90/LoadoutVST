@@ -28,7 +28,7 @@ public:
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
                            float startAngle, float endAngle, juce::Slider&) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
-    juce::Font getLabelFont (juce::Label&) override { return Fonts::body (22.0f); }
+    juce::Font getLabelFont (juce::Label& l) override { return l.getFont(); }   // every label sets its own pixel font
 
     void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool highlighted, bool down) override;
     void drawComboBox (juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;

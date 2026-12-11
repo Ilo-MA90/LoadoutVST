@@ -95,6 +95,24 @@ void loadout::drawWindow (juce::Graphics& g, juce::Rectangle<float> r, const The
     }
 }
 
+// A stone's picture: the PNG from Resources/stones if one was built in
+// (e.g. ember.png), otherwise the built-in procedural render.
+static const juce::Image& stoneImage (int type)
+{
+    static std::map<int, juce::Image> cache;
+    auto it = cache.find (type);
+    if (it != cache.end()) return it->second;
+
+    juce::Image img;
+    const auto resource = juce::String (coreInfo (type).name).toLowerCase() + "_png";
+    int size = 0;
+    if (const char* data = BinaryData::getNamedResource (resource.toRawUTF8(), size))
+        img = juce::ImageFileFormat::loadFrom (data, (size_t) size);
+    if (! img.isValid())
+        img = gems::image (type);
+    return cache.emplace (type, img).first->second;
+}
+
 static void drawSparkle (juce::Graphics& g, juce::Point<float> c, float size, float alpha)
 {
     if (alpha <= 0.01f) return;
@@ -126,7 +144,7 @@ void loadout::drawGem (juce::Graphics& g, juce::Point<float> c, float r, int typ
 
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
     g.setOpacity (1.0f);
-    g.drawImage (gems::image (type), juce::Rectangle<float> (c.x - r, c.y - r, r * 2.0f, r * 2.0f));
+    g.drawImage (stoneImage (type), juce::Rectangle<float> (c.x - r, c.y - r, r * 2.0f, r * 2.0f));
 
     // Slow drifting glimmer deep inside the stone
     const float dx = std::sin (phase * 0.37f + (float) type) * r * 0.25f;
@@ -178,7 +196,8 @@ LoadoutLookAndFeel::LoadoutLookAndFeel()
 juce::Label* LoadoutLookAndFeel::createSliderTextBox (juce::Slider& s)
 {
     auto* l = LookAndFeel_V4::createSliderTextBox (s);
-    l->setFont (Fonts::body (21.0f));
+    l->setFont (Fonts::body ((bool) s.getProperties()["compact"] ? 17.0f : 21.0f));
+    l->setMinimumHorizontalScale (0.7f);
     l->setJustificationType (juce::Justification::centred);
     return l;
 }
@@ -511,19 +530,41 @@ void EquipPanel::paint (juce::Graphics& g)
 
         if (linked)
         {
-            // Energy flowing between the two stones
+            // One continuous dumbbell: both rims and the bridge are a single piece of metal
+            // with a single unbroken outline, and the colour bleeds through a channel inside.
+            const auto pa = slotCentre (pr * 2), pb = slotCentre (pr * 2 + 1);
+            auto dumbbell = [&] (float grow)
+            {
+                const float R = r * 1.18f + grow, H = r * 1.05f + grow * 2.0f;
+                juce::Path d;
+                d.setUsingNonZeroWinding (true);
+                d.addEllipse (pa.x - R, pa.y - R, R * 2.0f, R * 2.0f);
+                d.addEllipse (pb.x - R, pb.y - R, R * 2.0f, R * 2.0f);
+                d.addRectangle (pa.x, pa.y - H * 0.5f, pb.x - pa.x, H);
+                return d;
+            };
+
+            const bool sel = selLinked && pr == selPair;
+            g.setColour (sel ? highlight : border.withAlpha (hot ? 1.0f : 0.85f));
+            g.fillPath (dumbbell (sel ? 2.2f : 1.6f));                       // the outline
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xffc4c6d0), pa.x, pa.y - r * 1.2f,
+                                                     juce::Colour (0xff3b3e48), pa.x, pa.y + r * 1.2f, false));
+            g.fillPath (dumbbell (0.0f));                                    // the metal body
+
+            // Inner channel with the colour bleed
+            const float ch = r * 0.62f;
+            const juce::Rectangle<float> channel (pa.x, pa.y - ch * 0.5f, pb.x - pa.x, ch);
+            g.setColour (theme->recess);
+            g.fillRect (channel);
             const float pulse = 0.6f + 0.4f * std::sin (phase * 2.2f + (float) pr);
-            juce::ColourGradient grad (ca.withAlpha (0.55f * pulse), cb.getX(), cb.getCentreY(),
-                                       cbCol.withAlpha (0.55f * pulse), cb.getRight(), cb.getCentreY(), false);
-            g.setGradientFill (grad);
-            g.fillRoundedRectangle (cb.reduced (0.0f, 4.0f), 6.0f);
-            g.setColour (border.withAlpha (hot ? 1.0f : 0.85f));
-            g.drawRoundedRectangle (cb.reduced (0.0f, 4.0f), 6.0f, 1.5f);
+            g.setGradientFill (juce::ColourGradient (ca.withAlpha (0.6f * pulse), cb.getX(), channel.getCentreY(),
+                                                     cbCol.withAlpha (0.6f * pulse), cb.getRight(), channel.getCentreY(), false));
+            g.fillRect (channel);
 
             for (float lx = cb.getX() + 6.0f; lx < cb.getRight() - 10.0f; lx += 11.0f)
             {
-                g.setColour (border.withAlpha (0.9f));
-                g.drawEllipse (lx, cb.getCentreY() - 3.0f, 9.0f, 6.0f, 1.4f);
+                g.setColour (border.withAlpha (0.75f));
+                g.drawEllipse (lx, channel.getCentreY() - 3.0f, 9.0f, 6.0f, 1.3f);
             }
         }
         else
@@ -556,9 +597,12 @@ void EquipPanel::paint (juce::Graphics& g)
         const int type = proc.getSlotType (s);
         const bool isSelected = s == selected || (selLinked && pairOf (s) == selPair);
 
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffc4c6d0), c.x, c.y - r * 1.2f,
-                                                 juce::Colour (0xff3b3e48), c.x, c.y + r * 1.2f, false));
-        g.fillEllipse (c.x - r * 1.18f, c.y - r * 1.18f, r * 2.36f, r * 2.36f);
+        if (! proc.isLinked (pairOf (s)))   // linked pairs already have their dumbbell rim
+        {
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xffc4c6d0), c.x, c.y - r * 1.2f,
+                                                     juce::Colour (0xff3b3e48), c.x, c.y + r * 1.2f, false));
+            g.fillEllipse (c.x - r * 1.18f, c.y - r * 1.18f, r * 2.36f, r * 2.36f);
+        }
         g.setColour (theme->recess);
         g.fillEllipse (c.x - r * 1.02f, c.y - r * 1.02f, r * 2.04f, r * 2.04f);
 
@@ -570,7 +614,7 @@ void EquipPanel::paint (juce::Graphics& g)
             g.drawEllipse (c.x - r * 1.3f, c.y - r * 1.3f, r * 2.6f, r * 2.6f, 2.0f);
         }
 
-        if (isSelected)
+        if (isSelected && ! proc.isLinked (pairOf (s)))
         {
             g.setColour (highlight);
             g.drawEllipse (c.x - r * 1.22f, c.y - r * 1.22f, r * 2.44f, r * 2.44f, 2.0f);
@@ -906,7 +950,7 @@ ControlCell::ControlCell()
     knob.onDragStart = [this] { if (onTouched) onTouched(); };
     toggle.onClick = [this] { if (onTouched) onTouched(); };
     caption.setJustificationType (juce::Justification::centred);
-    caption.setFont (Fonts::title (11.0f));
+    caption.setFont (Fonts::body (22.0f));
     addAndMakeVisible (knob);
     addChildComponent (toggle);
     addAndMakeVisible (caption);
@@ -924,11 +968,16 @@ void ControlCell::configure (const ControlDef* def, juce::Colour accent, bool is
     toggle.setVisible (isToggle);
     caption.setVisible (! isToggle);
     caption.setText (def != nullptr ? juce::String (def->name).toUpperCase() : juce::String ("-"), juce::dontSendNotification);
-    caption.setFont (Fonts::title (large ? 12.0f : 10.0f));
+    caption.setFont (Fonts::body (large ? 24.0f : 20.0f));
     caption.setColour (juce::Label::textColourId, def != nullptr ? text : juce::Colour (0xff8a8c94));
     toggle.setButtonText (def != nullptr ? juce::String (def->name).toUpperCase() : juce::String());
     knob.setColour (juce::Slider::rotarySliderFillColourId, accent);
     toggle.setColour (juce::ToggleButton::tickColourId, accent);
+    if ((bool) knob.getProperties()["compact"] != ! large)
+    {
+        knob.getProperties().set ("compact", ! large);   // smaller readouts where knobs sit close together
+        knob.sendLookAndFeelChange();
+    }
     knob.setEnabled (def != nullptr);
     resized();
 }
@@ -1038,12 +1087,13 @@ LoadoutView::LoadoutView (LoadoutProcessor& p)
     {
         l.setText (t, juce::dontSendNotification);
         l.setJustificationType (juce::Justification::centred);
-        l.setFont (Fonts::title (size));
+        l.setFont (Fonts::body (size * 1.85f));
         addChildComponent (l);
     };
 
     for (int k = 0; k < numKnobs; ++k)
     {
+        fusionKnobs[(size_t) k].getProperties().set ("compact", true);
         setupKnob (fusionKnobs[(size_t) k], 90);
         fusionKnobs[(size_t) k].setColour (juce::Slider::rotarySliderFillColourId, highlight);
         setupLabel (fusionLabels[(size_t) k], juce::String (fusionKnobName (k)).toUpperCase(), 10.0f);
@@ -1144,6 +1194,7 @@ LoadoutView::LoadoutView (LoadoutProcessor& p)
     outputKnob.setRotaryParameters (rotStart, rotEnd, true);
     outputAttachment = std::make_unique<Attachment> (proc.apvts, "output", outputKnob);
     addAndMakeVisible (outputKnob);
+    outputKnob.sendLookAndFeelChange();   // rebuild its readout with the pixel font
 
     panicButton.getProperties().set ("choice", true);
     panicButton.setClickingTogglesState (false);
@@ -1161,7 +1212,7 @@ LoadoutView::LoadoutView (LoadoutProcessor& p)
     addAndMakeVisible (sizeButton);
 
     outputLabel.setText ("OUT", juce::dontSendNotification);
-    outputLabel.setFont (Fonts::title (12.0f));
+    outputLabel.setFont (Fonts::body (22.0f));
     outputLabel.setJustificationType (juce::Justification::centredRight);
     addAndMakeVisible (outputLabel);
 
@@ -1784,6 +1835,25 @@ void LoadoutView::paint (juce::Graphics& g)
     g.setFont (Fonts::title (30.0f));
     g.setColour (highlight);
     g.drawText ("LOADOUT", titleArea.reduced (22.0f, 0.0f), juce::Justification::centredLeft);
+
+    // BdV maker's mark, signed just after the name
+    {
+        static const auto sig = juce::ImageCache::getFromMemory (BinaryData::signature_png, BinaryData::signature_pngSize);
+        const float nameEnd = titleArea.getX() + 22.0f + juce::GlyphArrangement::getStringWidth (Fonts::title (30.0f), "LOADOUT");
+        const float cy = titleArea.getCentreY();
+
+        // thin divider
+        const float divX = nameEnd + 14.0f;
+        g.setColour (theme->borderIn.withAlpha (0.8f));
+        g.fillRect (divX, cy - 11.0f, 1.5f, 22.0f);
+
+        // signature
+        const float h = 28.0f;
+        const float w = h * (float) sig.getWidth() / (float) juce::jmax (1, sig.getHeight());
+        g.setColour (text.withAlpha (0.75f));
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (sig, juce::Rectangle<float> (divX + 12.0f, cy - h * 0.5f, w, h), juce::RectanglePlacement::centred, true);
+    }
 
     const juce::String tab = view == View::Fusion ? "FUSION" : view == View::Flux ? "FLUX" : view == View::Aura ? "AURA"
                            : view == View::Generic ? juce::String (coreInfo (proc.getSlotType (modSlot)).name).toUpperCase() : "CORE";

@@ -36,7 +36,7 @@ Modifiers (make no sound alone; link one to an effect core):
 | Heart | Ruby | MIDI: notes set the partner's pitch-like control (Bell note, Veil cutoff, Ring freq, Prism pitch, Chrono time; or pick any). Glide, Velocity, Gate (sound only while a key is held) |
 | Mirror | Hematite | Copies its partner and its live settings onto another slot (shown as a ghost stone). Copy to, Shift, Level |
 
-**Heart and MIDI in Logic:** Loadout is a MIDI-controlled effect, so in Logic it appears under **Audio FX > MIDI-controlled Effects > YourName > Loadout**. To play Heart, open Loadout's plug-in header and choose a MIDI track as the **Side Chain / MIDI input**. In Ableton, route a MIDI track's output to the Loadout track.
+**Heart and MIDI in Logic:** Loadout is a MIDI-controlled effect, so in Logic it appears under **Audio FX > MIDI-controlled Effects > BdV > Loadout**. To play Heart, open Loadout's plug-in header and choose a MIDI track as the **Side Chain / MIDI input**. In Ableton, route a MIDI track's output to the Loadout track.
 
 ## Fusions
 
@@ -97,7 +97,7 @@ The first configure downloads JUCE, which takes a minute or two. The build copie
 - `~/Library/Audio/Plug-Ins/Components/Loadout.component` (AU)
 - `~/Library/Audio/Plug-Ins/VST3/Loadout.vst3` (VST3)
 
-**Logic:** if Loadout doesn't appear, open Logic Pro > Settings > Plug-in Manager, select it and choose **Reset & Rescan Selection**. To validate from Terminal: `auval -v aufx Ldot Ynme`
+**Logic:** if Loadout doesn't appear, open Logic Pro > Settings > Plug-in Manager, select it and choose **Reset & Rescan Selection**. To validate from Terminal: `auval -v aufx Ldot BdVs`
 
 **Ableton:** Settings > Plug-ins > turn on **Use VST3 Plug-in System Folders**, then **Rescan**.
 
