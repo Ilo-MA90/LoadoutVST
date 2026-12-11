@@ -9,6 +9,7 @@
 { "uses": "actions/checkout@v4" },
 { "name": "Configure", "run": "cmake -B build -DCMAKE_BUILD_TYPE=Release" },
 { "name": "Build", "run": "cmake --build build --config Release -j 4" },
+{ "name": "Check chips (should say x86_64 arm64)", "run": "lipo -archs build/Loadout_artefacts/Release/AU/Loadout.component/Contents/MacOS/Loadout && lipo -archs build/Loadout_artefacts/Release/VST3/Loadout.vst3/Contents/MacOS/Loadout" },
 { "name": "Sign for local use", "run": "cd build/Loadout_artefacts/Release && codesign --force --deep --sign - AU/Loadout.component && codesign --force --deep --sign - VST3/Loadout.vst3 && codesign --force --deep --sign - Standalone/Loadout.app" },
 { "name": "Package", "run": "mkdir -p dist && cd build/Loadout_artefacts/Release && ditto -c -k --keepParent AU/Loadout.component ../../../dist/Loadout-AU.zip && ditto -c -k --keepParent VST3/Loadout.vst3 ../../../dist/Loadout-VST3.zip && ditto -c -k --keepParent Standalone/Loadout.app ../../../dist/Loadout-Standalone.zip" },
 { "uses": "actions/upload-artifact@v4", "with": { "name": "Loadout-mac", "path": "dist/*.zip" } },
