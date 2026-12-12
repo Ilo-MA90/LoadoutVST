@@ -7,9 +7,9 @@
 "timeout-minutes": 60,
 "steps": [
 { "uses": "actions/checkout@v4" },
-{ "name": "Configure", "run": "cmake -B build -DCMAKE_BUILD_TYPE=Release" },
+{ "name": "Configure", "run": "cmake -B build -DCMAKE_BUILD_TYPE=Release \"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64\"" },
 { "name": "Build", "run": "cmake --build build --config Release -j 4" },
-{ "name": "Check chips (should say x86_64 arm64)", "run": "lipo -archs build/Loadout_artefacts/Release/AU/Loadout.component/Contents/MacOS/Loadout && lipo -archs build/Loadout_artefacts/Release/VST3/Loadout.vst3/Contents/MacOS/Loadout" },
+{ "name": "Check chips (must include arm64)", "run": "for B in build/Loadout_artefacts/Release/AU/Loadout.component build/Loadout_artefacts/Release/VST3/Loadout.vst3; do A=$(lipo -archs \"$B/Contents/MacOS/Loadout\"); echo \"$B: $A\"; case \"$A\" in *arm64*) ;; *) echo \"ERROR: no Apple Silicon (arm64) code\"; exit 1;; esac; done" },
 { "name": "Sign for local use", "run": "cd build/Loadout_artefacts/Release && codesign --force --deep --sign - AU/Loadout.component && codesign --force --deep --sign - VST3/Loadout.vst3 && codesign --force --deep --sign - Standalone/Loadout.app" },
 { "name": "Package", "run": "mkdir -p dist && cd build/Loadout_artefacts/Release && ditto -c -k --keepParent AU/Loadout.component ../../../dist/Loadout-AU.zip && ditto -c -k --keepParent VST3/Loadout.vst3 ../../../dist/Loadout-VST3.zip && ditto -c -k --keepParent Standalone/Loadout.app ../../../dist/Loadout-Standalone.zip" },
 { "uses": "actions/upload-artifact@v4", "with": { "name": "Loadout-mac", "path": "dist/*.zip" } },
