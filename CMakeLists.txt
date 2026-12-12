@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
-project(Loadout VERSION 0.1.0)
 
-# Universal binary (Apple Silicon + Intel)
-set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
+# Universal binary (Apple Silicon + Intel). These must come BEFORE project(),
+# otherwise CMake may build only for the machine it runs on.
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
+
+project(Loadout VERSION 0.1.0)
 
 include(FetchContent)
 FetchContent_Declare(JUCE

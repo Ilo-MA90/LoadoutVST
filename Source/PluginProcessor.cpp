@@ -1098,10 +1098,24 @@ void LoadoutProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         else if (msg.isNoteOff() && msg.getNoteNumber() == heartNote) heartHeld = false;
         else if (msg.isAllNotesOff() || msg.isAllSoundOff()) heartHeld = false;
     }
-    midi.clear();
+    // MIDI is only read (for Heart), never removed, so anything after Loadout still receives it
 
     if (panicRequest.exchange (false))
         panicPending = true;   // fade out (8 ms), clear everything, fade back in
+
+    // Nothing equipped, nothing fading, output at 0 dB: leave the audio untouched,
+    // bit for bit, so Loadout never colours the plug-ins around it.
+    {
+        bool anything = panicPending;   // (a fade between dry and dry changes nothing, so fades don't count)
+        for (int s = 0; s < numSlots && ! anything; ++s)
+            anything = getSlotType (s) != None || activeTypes[(size_t) s] != None;
+        if (! anything && std::abs (outputValue->load()) < 0.05f)
+        {
+            dcX = {}; dcY = {}; limGain = 1.0f;
+            morph = 1.0f; morphState = 0;
+            return;
+        }
+    }
 
     for (int start = 0; start < total; start += subBlock)
     {
