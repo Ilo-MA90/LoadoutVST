@@ -4,7 +4,7 @@
 #include <array>
 #include "Cores.h"
 #include "Engines.h"
-#include "Engines2.h"
+#include "Engines3.h"
 
 class LoadoutProcessor : public juce::AudioProcessor
 {
@@ -20,7 +20,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override  { return true; }   // for the Heart stone
+    bool acceptsMidi() const override  { return true; }   // Possess plays its synth from MIDI notes
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 8.0; }
 
@@ -45,6 +45,11 @@ public:
 
     // Instantly silences everything and clears all tails and feedback
     void panic() { panicRequest.store (true); }
+
+    // Quality: 0 = Eco (1x), 1 = Standard (2x), 2 = High (4x) oversampling on the stones that distort.
+    // Not automatable; changed from the window only.
+    int getQuality() const { return juce::jlimit (0, 2, (int) apvts.state.getProperty ("quality", 1)); }
+    void setQuality (int q);
 
     // UI-thread helpers
     void setSlotType (int slot, int type);
@@ -78,6 +83,13 @@ private:
         loadout::engine::SwarmEngine swarm;
         loadout::engine::ShardEngine shard;
         loadout::engine::MistEngine mist;
+        loadout::engine::PossessEngine possess;
+        loadout::engine::FrostEngine frost;
+        loadout::engine::TransformEngine transform;
+        loadout::engine::GrowthEngine growth;
+        loadout::engine::RecallEngine recall;
+        loadout::engine::LensEngine lens;
+        loadout::engine::TeleportEngine teleport;
         loadout::engine::BellEngine bell;
         loadout::engine::RingEngine ring;
         loadout::engine::AnchorEngine anchor;
@@ -92,7 +104,18 @@ private:
         double lfoPhase = 0.0;                                // Tide
         bool fastGlide = false;                               // set while Flux drives Chrono
 
-        void prepare (const juce::dsp::ProcessSpec& spec);
+        // Oversampling for the stones that distort (Ember, Shroud, Spark)
+        std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
+        int osFactor = 1;
+
+        // Switch crossfade (see processSlot)
+        loadout::Controls held {};
+        int heldType = -1;
+        bool switching = false;
+        float switchGain = 1.0f;
+        std::array<std::array<float, 64>, 2> switchDry {};
+
+        void prepare (const juce::dsp::ProcessSpec& spec, int qualityLog2);
         void reset();
     };
 
@@ -137,8 +160,24 @@ private:
         float fateLastRoll = 0.0f;
         bool fateArmed = true;
 
-        // Heart
-        float heartValue = -1.0f, heartGate = 0.0f;
+        // Morph and Sense
+        float morphSmooth = -1.0f;
+        float senseEnv = 0.0f, senseLevel = 0.0f, senseDepth1 = 0.0f, senseDepth2 = 0.0f;
+        std::array<float, loadout::numKnobs> fusionSmooth {};
+        bool fusionPrimed = false;
+        float weaveNow = 0.0f, weaveLast = 0.0f, fbLast = 0.0f, keepLast = 1.0f;
+        bool rampPrimed = false;
+        float ratchetPos = 0.0f;
+        float mirrorOnly = 1.0f, mirrorMix = 1.0f;
+        bool mirrorPrimed = false;
+        loadout::engine::Biquad senseFilter;
+        int senseBand = -1;
+
+        // Mirror (reverse)
+        juce::AudioBuffer<float> revBuf, revDry;
+        int revWrite = 0;
+        float revWriteFade = 0.0f, revWriteGain = 0.0f;
+        int grainPos[2] { 0, 0 }, grainLen[2] { 0, 0 }, grainStart[2] { 0, 0 };
         float randPrev = 0.0f, randNext = 0.0f;
         juce::Random rng;
 
@@ -147,6 +186,9 @@ private:
     };
 
     void processSlot (SlotDSP&, int type, juce::dsp::AudioBlock<float>&, const loadout::Controls& c);
+    void processSlotEngine (SlotDSP&, int type, juce::dsp::AudioBlock<float>&, const loadout::Controls& c);
+    std::array<loadout::Controls, loadout::numSlots> knobSmooth {};
+    std::array<int, loadout::numSlots> knobSmoothType {};
     void processFusion (int pair, juce::dsp::AudioBlock<float>&, const std::array<int, loadout::numSlots>&,
                         std::array<loadout::Controls, loadout::numSlots>&);
     void processFlux (int pair, int effectSlot, int type, juce::dsp::AudioBlock<float>&, const loadout::Controls& k);
@@ -187,16 +229,24 @@ private:
     };
     std::array<ModParams, loadout::numPairs> mods {};
 
-    // Heart: latest note across the block (note number, velocity 0..1, held)
-    int heartNote = -1;
-    float heartVelocity = 0.0f;
-    bool heartHeld = false;
+    // Notes held on the MIDI input (for Possess)
+    loadout::engine::NoteList heldNotes;
+    // Side chain audio for the whole block (empty when the host sends none)
+    juce::AudioBuffer<float> sideBuf;
+    int sideChannels = 0;
 
-    // Mirror: which slots are currently copies of another slot
-    void applyMirrors (std::array<int, loadout::numSlots>& types, std::array<loadout::Controls, loadout::numSlots>& k,
-                       const std::array<bool, loadout::numPairs>& linked) const;
     void processFate (int pair, int fx, int type, juce::dsp::AudioBlock<float>&, const loadout::Controls& k);
-    void processHeart (int pair, int fx, int type, juce::dsp::AudioBlock<float>&, const loadout::Controls& k);
+    void processMirror (int pair, int fx, int type, juce::dsp::AudioBlock<float>&, const loadout::Controls& k);
+    void processMorph (int pair, int fx, int type, juce::dsp::AudioBlock<float>&, const loadout::Controls& k);
+    void processSense (int pair, int fx, int type, juce::dsp::AudioBlock<float>&, const loadout::Controls& k);
+
+public:
+    // Morph's two saved setups (per pair). Saved from the window, used on the audio thread, kept with the project.
+    void morphSave (int pair, int which);       // which: 0 = A, 1 = B
+    bool morphHas (int pair, int which) const { return morphSaved[(size_t) pair][(size_t) which].load(); }
+private:
+    std::array<std::array<std::array<std::atomic<float>, loadout::numControls>, 2>, loadout::numPairs> morphSnap {};
+    std::array<std::array<std::atomic<bool>, 2>, loadout::numPairs> morphSaved {};
     // Safety layer
     void resetAll();
     void applySafetyOutput (juce::AudioBuffer<float>&);
@@ -209,6 +259,29 @@ private:
     juce::AudioBuffer<float> subDry;
     std::array<float, 2> dcX {}, dcY {};
     float limGain = 1.0f;
+
+    // Look-ahead true-peak limiter (the last stage). Its fixed delay is reported to the host.
+    struct Limiter
+    {
+        static constexpr int histLen = 16;            // taps for estimating peaks between samples
+        int look = 72;                                // look-ahead in samples (1.5 ms)
+        int delayLen = 0;
+        std::vector<float> delay[2];
+        int delayPos = 0;
+        float hist[2][histLen] {};
+        int histPos = 0;
+        std::vector<float> req, held;                 // required gain, then the held minimum
+        int ringPos = 0;
+        double heldSum = 0.0;
+        float gain = 1.0f, release = 0.001f;
+        float phase[3][histLen] {};                   // interpolation filters at 1/4, 1/2, 3/4
+        void prepare (double sr);
+        void reset();
+        int latency() const { return delayLen; }
+        float process (float* l, float* r, int numCh, bool active);   // returns gain used
+    } limiter;
+    double preparedRate = 0.0;
+    int preparedBlock = 0;
 
     double sr = 44100.0;
     double bpm = 120.0, ppqAtBlock = 0.0;

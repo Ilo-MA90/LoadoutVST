@@ -15,13 +15,17 @@ enum CoreType
 {
     None = 0,
     // Effect cores (make sound)
-    Ember, Chrono, Abyss, Veil, Tide, Ruin, Fury, Prism, Swarm, Shard, Mist, Bell, Ring, Anchor,
+    // (Code names stay as first written; the names players see are in coreInfo:
+    //  Abyss=Gravity, Veil=Shroud, Tide=Wave, Fury=Spark, Shard=Fracture, Mist=Cloud,
+    //  Ring=Metal, Anchor=Contain, Aura=Charm, Fate=Dice)
+    Ember, Chrono, Abyss, Veil, Tide, Ruin, Fury, Prism, Swarm, Shard, Mist, Bell, Ring, Anchor, Possess,
+    Frost, Transform, Growth, Recall, Lens, Teleport,
     // Modifiers (reshape their linked partner)
-    Flux, Aura, Fate, Heart, Mirror,
+    Flux, Aura, Fate, Mirror, Morph, Sense,
     NumCoreTypes
 };
 
-constexpr int lastEffect = Anchor;
+constexpr int lastEffect = Teleport;
 
 inline bool isModifier (int t) { return t >= Flux && t < NumCoreTypes; }
 inline bool isEffect (int t)   { return t != None && ! isModifier (t); }
@@ -61,46 +65,34 @@ struct ControlDef
 inline const CoreInfo& coreInfo (int type)
 {
     static const CoreInfo infos[] = {
-        { "Empty", "", 0xff3a3f66, { "-", "-", "-" },
-          "An empty slot. Drag a core here from your inventory, or select the slot and pick a core." },
-        { "Ember", "Burn", 0xffe8553e, { "Heat", "Tone", "Mix" },
-          "A coal that never cools. Pushes the signal until it glows and frays at the edges." },
-        { "Chrono", "Time", 0xffe8b23a, { "Time", "Echoes", "Mix" },
-          "Holds a moment and hands it back, again and again, fainter each time." },
-        { "Abyss", "Space", 0xff2fc7b8, { "Depth", "Murk", "Mix" },
-          "Opens a hall with no far wall. Sound wanders in and returns changed." },
-        { "Veil", "Shape", 0xfff08fb0, { "Cutoff", "Bite", "Mix" },
-          "Draws a curtain across the brightness. What passes through is softer, or sharper, as you will it." },
-        { "Tide", "Breath", 0xffc9d4e6, { "Rate", "Depth", "Pan" },
-          "Rises and falls of its own accord. The sound breathes in and out, and wanders from side to side." },
-        { "Ruin", "Decay", 0xff9a8fc8, { "-", "-", "-" },
-          "A shard of black glass that remembers being sand. Grinds the sound down to fewer and fewer grains of truth." },
-        { "Fury", "Rage", 0xff4f9a6a, { "-", "-", "-" },
-          "Green stone flecked with red. Folds, fuzzes and scorches whatever it touches." },
-        { "Prism", "Light", 0xffe8e2f8, { "-", "-", "-" },
-          "Milky stone with small fires inside. Splits a sound into higher and lower selves." },
-        { "Swarm", "Flock", 0xff4fb0c8, { "-", "-", "-" },
-          "Grey until it turns, then it flashes blue and green. Many voices moving as one." },
-        { "Shard", "Glitch", 0xffd690e8, { "-", "-", "-" },
-          "Metal with an oil-slick sheen. Breaks time into pieces and plays them back wrong, on purpose." },
-        { "Mist", "Cloud", 0xff9fd6a0, { "-", "-", "-" },
-          "Banded green and violet. Scatters sound into a thousand tiny grains and lets them drift." },
-        { "Bell", "Tone", 0xffb0d050, { "-", "-", "-" },
-          "Clear green glass from deep underground. Makes anything ring at a chosen pitch or chord." },
-        { "Ring", "Metal", 0xffc8b070, { "-", "-", "-" },
-          "Brassy stone that glitters when it turns. Clangs, shifts and bends the sound into strange metals." },
-        { "Anchor", "Weight", 0xff8c8c96, { "-", "-", "-" },
-          "Black stone banded with white. Holds the sound steady, or squeezes it until it pumps." },
-        { "Flux", "Motion", 0xffa86bf0, { "-", "-", "-" },
-          "A restless crystal. Link it to a core and it will drive any of that core's dials, from a slow swell to a furious blur." },
-        { "Aura", "Support", 0xff8ccfee, { "-", "-", "-" },
-          "A clear blue stone that does nothing alone. Link it to a core to split, spread, invert or gate what that core does." },
-        { "Fate", "Chance", 0xff4a6ee0, { "-", "-", "-" },
-          "Deep blue scattered with gold. Rolls new settings for its partner on the beat, the bar or the hit." },
-        { "Heart", "Pulse", 0xffe02848, { "-", "-", "-" },
-          "A red stone that beats when you play notes. Lets your keyboard set its partner's pitch." },
-        { "Mirror", "Echo", 0xffa0a8b8, { "-", "-", "-" },
-          "Polished until it shows you yourself. Copies its partner onto another slot, slightly changed." },
+        { "Empty",    "", 0xff3a3f66, { "-", "-", "-" }, "" },
+        { "Ember",    "", 0xffe8553e, { "Heat", "Tone", "Mix" }, "" },
+        { "Chrono",   "", 0xffe8b23a, { "Time", "Echoes", "Mix" }, "" },
+        { "Gravity",  "", 0xff2fc7b8, { "Depth", "Murk", "Mix" }, "" },
+        { "Shroud",   "", 0xfff08fb0, { "Cutoff", "Bite", "Mix" }, "" },
+        { "Wave",     "", 0xffc9d4e6, { "Rate", "Depth", "Pan" }, "" },
+        { "Ruin",     "", 0xff9a8fc8, { "-", "-", "-" }, "" },
+        { "Spark",    "", 0xff4f9a6a, { "-", "-", "-" }, "" },
+        { "Prism",    "", 0xffe8e2f8, { "-", "-", "-" }, "" },
+        { "Swarm",    "", 0xff4fb0c8, { "-", "-", "-" }, "" },
+        { "Fracture", "", 0xffd690e8, { "-", "-", "-" }, "" },
+        { "Cloud",    "", 0xff9fd6a0, { "-", "-", "-" }, "" },
+        { "Bell",     "", 0xffb0d050, { "-", "-", "-" }, "" },
+        { "Metal",    "", 0xffc8b070, { "-", "-", "-" }, "" },
+        { "Contain",  "", 0xff8c8c96, { "-", "-", "-" }, "" },
+        { "Possess",  "", 0xffe02848, { "-", "-", "-" }, "" },
+        { "Frost",    "", 0xffd8ecff, { "-", "-", "-" }, "" },
+        { "Transform","", 0xffc8902e, { "-", "-", "-" }, "" },
+        { "Growth",   "", 0xff1f9a6a, { "-", "-", "-" }, "" },
+        { "Recall",   "", 0xff8a7a6a, { "-", "-", "-" }, "" },
+        { "Lens",     "", 0xfff2d04a, { "-", "-", "-" }, "" },
+        { "Teleport", "", 0xff5a4ab8, { "-", "-", "-" }, "" },
+        { "Flux",     "", 0xffa86bf0, { "-", "-", "-" }, "" },
+        { "Charm",    "", 0xff8ccfee, { "-", "-", "-" }, "" },
+        { "Dice",     "", 0xff4a6ee0, { "-", "-", "-" }, "" },
+        { "Mirror",   "", 0xffa0a8b8, { "-", "-", "-" }, "" },
+        { "Morph",    "", 0xff3fa894, { "-", "-", "-" }, "" },
+        { "Sense",    "", 0xffeadfd0, { "-", "-", "-" }, "" },
     };
     return infos[juce::jlimit (0, (int) NumCoreTypes - 1, type)];
 }
@@ -127,13 +119,6 @@ inline float choiceValue (int index, int count) { return ((float) index + 0.5f) 
 // some none at all.
 enum Quirk { QNone = 0, QCrossfeed, QShadow, QSwap, QRatchet, QErode, QBloom, QInvert, QCatch, QUndertone, NumQuirks };
 
-struct FusionInfo
-{
-    juce::String name, text;
-    int quirks[2] { QNone, QNone };
-    float weight[2] { 0.0f, 0.0f };
-};
-
 inline juce::uint32 fusionHash (int a, int b)
 {
     if (a > b) std::swap (a, b);
@@ -157,36 +142,10 @@ inline void fusionQuirks (int a, int b, int q[2], float w[2])
     if (count == 2 && q[1] == q[0]) q[1] = 1 + (q[0] % (NumQuirks - 1));
 }
 
-inline FusionInfo fusionInfo (int a, int b)
+// Fusions have no names: a linked pair is simply shown as both stones.
+inline juce::String pairTitle (int a, int b)
 {
-    FusionInfo f;
-    if (isModifier (a) && isModifier (b)) { f.name = "Idle"; f.text = "Two modifiers with nothing to work on. Link a modifier to a core instead."; return f; }
-    if (a == None && b == None)           { f.name = "Unformed"; f.text = "Two slots, linked and waiting. Equip a core in each to complete the fusion."; return f; }
-    if (! isEffect (a) || ! isEffect (b)) { f.name = "Half Link"; f.text = "Half a link. Equip a core in the other slot to complete the fusion."; return f; }
-
-    static const char* adjective[] = { "", "Smouldering", "Echoing", "Sunken", "Shrouded", "Rolling", "Broken", "Raging",
-                                       "Shimmering", "Teeming", "Splintered", "Drifting", "Ringing", "Clanging", "Weighted" };
-    static const char* noun[]      = { "", "Cinders", "Hours", "Depths", "Curtain", "Swell", "Rubble", "Storm",
-                                       "Spectrum", "Hive", "Fragments", "Haze", "Chime", "Gears", "Chains" };
-    f.name = juce::String (adjective[a]) + " " + noun[b];
-
-    static const char* quirkText[] = {
-        "The two settle together quietly. What you hear is mostly the cores themselves.",
-        "The first one's loudness reaches into the second and turns its main dial.",
-        "The second hears the first a moment late, like a shadow following a step behind.",
-        "Left and right trade places between them; the image twists as it passes through.",
-        "The link flickers between one-after-the-other and side-by-side in rhythm.",
-        "The loop between them crumbles a little more on every pass.",
-        "The loop between them breathes, swelling and ebbing on its own slow tide.",
-        "The loop returns upside down; what feeds back cancels and hollows.",
-        "Now and then the loop catches a moment and holds it before letting go.",
-        "A low shadow-voice an octave down rises from the meeting of the two.",
-    };
-
-    fusionQuirks (a, b, f.quirks, f.weight);
-    f.text = quirkText[f.quirks[0]];
-    if (f.quirks[1] != QNone) f.text << " " << quirkText[f.quirks[1]];
-    return f;
+    return juce::String (coreInfo (a).name) + " + " + coreInfo (b).name;
 }
 
 inline const char* fusionKnobName (int k) { static const char* n[] = { "Weave", "Bond", "Pulse", "Quirk" }; return n[k]; }
@@ -351,14 +310,58 @@ inline juce::String formatKnob (int type, int knob, float n)
             if (knob == 6) return hz (mapLog (n, 20.0f, 500.0f));
             if (knob == 7) return juce::String (n * 24.0f - 12.0f, 1) + " dB";
             break;
+        case Frost:
+            if (knob == 0) return n < 0.01f ? "Off" : juce::String (mapLog (n, 0.05f, 6.0f), 2) + " s";
+            if (knob == 4) { const int st = juce::roundToInt (n * 24.0f - 12.0f); return (st > 0 ? "+" : "") + juce::String (st) + " st"; }
+            if (knob == 5) return juce::String ((n - 0.5f) * 12.0f, 1) + " dB/oct";
+            if (knob == 8) return juce::String ((int) mapLog (n, 20.0f, 3000.0f)) + " ms";
+            break;
+        case Transform:
+            if (knob == 0 || knob == 1) { const int p = juce::roundToInt ((n - 0.5f) * 200.0f); return p == 0 ? "0" : (p > 0 ? "+" : "") + juce::String (p) + "%"; }
+            if (knob == 2) return juce::String ((int) mapLog (n, 5.0f, 80.0f)) + " ms";
+            if (knob == 4) return hz (mapLog (n, 20.0f, 2000.0f));
+            if (knob == 5) return juce::String (n * 24.0f - 12.0f, 1) + " dB";
+            break;
+        case Growth:
+            if (knob == 4) return hz (mapLog (n, 60.0f, 800.0f));
+            if (knob == 6) return hz (mapLog (n, 80.0f, 1000.0f));
+            break;
+        case Recall:
+            if (knob == 0) { const float t = mapLog (n, 0.05f, 4.0f); return t < 1.0f ? juce::String ((int) (t * 1000.0f)) + " ms" : juce::String (t, 2) + " s"; }
+            if (knob == 7) return "x" + juce::String (mapLog (n, 0.125f, 1.0f), 2);
+            if (knob == 10) return juce::String ((int) mapLog (n, 2.0f, 200.0f)) + " ms";
+            break;
+        case Lens:
+            if (knob == 0) { const float d = (n - 0.5f) * 12.0f; return std::abs (d) < 0.05f ? "Flat" : (d > 0 ? "Bright " : "Dark ") + juce::String (std::abs (d), 1) + " dB"; }
+            if (knob == 1) return "+" + juce::String (n * 9.0f, 1) + " dB";
+            if (knob == 4) return hz (mapLog (n, 200.0f, 4000.0f));
+            if (knob == 5) return juce::String ((n - 0.5f) * 12.0f, 1) + " dB";
+            if (knob == 6) return hz (mapLog (n, 2000.0f, 10000.0f));
+            if (knob == 7) return juce::String (n * 24.0f - 12.0f, 1) + " dB";
+            break;
+        case Teleport:
+            if (knob == 1) return juce::String (mapLog (n, 1.0f, 25.0f), 1) + " ms";
+            if (knob == 11) return juce::String (mapLog (n, 0.2f, 3.0f), 1) + " s";
+            break;
+        case Possess:
+            if (knob == 1) { const int st = juce::roundToInt (n * 24.0f - 12.0f); return st == 0 ? "Natural" : (st > 0 ? "+" : "") + juce::String (st) + " st"; }
+            if (knob == 6) return juce::MidiMessage::getMidiNoteName (24 + juce::roundToInt (n * 72.0f), true, true, 4);
+            if (knob == 8) return juce::String ((int) (n * n * 500.0f)) + " ms";
+            if (knob == 11) return juce::String ((int) mapLog (n, 10.0f, 400.0f)) + " ms";
+            if (knob == 13) return juce::String (n * 24.0f - 12.0f, 1) + " dB";
+            break;
         default:
             break;
     }
     return pct (n);
 }
 
-// ---- Parameters for the simpler modifiers (Fate, Heart, Mirror) ------------
+// ---- Parameters for the simpler modifiers (Dice, Mirror) -------------------
 struct ModParam { const char* id; ControlDef def; };
+
+inline juce::StringArray mirrorDivisionNames() { return { "1/16", "1/8", "1/4", "1/2", "1 bar" }; }
+inline double mirrorDivisionBeats (int i) { static const double b[] = { 0.25, 0.5, 1.0, 2.0, 4.0 }; return b[juce::jlimit (0, 4, i)]; }
+constexpr float mirrorMaxSeconds = 2.0f;
 
 inline const std::vector<ModParam>& modifierParams (int type)
 {
@@ -371,30 +374,53 @@ inline const std::vector<ModParam>& modifierParams (int type)
         { "fate_glide",  { "Glide", K::Knob, 0.2f, {}, true } },
         { "fate_roll",   { "Roll", K::Toggle, 0.0f, {}, true } },
     };
-    static juce::StringArray heartTargets = [] { juce::StringArray t { "Auto" }; for (int i = 0; i < numControls; ++i) t.add ("Control " + juce::String (i + 1)); return t; }();
-    static const std::vector<ModParam> heart = {
-        { "heart_target",   { "Target", K::Choice, choiceValue (0, numControls + 1), heartTargets, true } },
-        { "heart_glide",    { "Glide", K::Knob, 0.1f, {}, true } },
-        { "heart_velocity", { "Velocity", K::Knob, 0.5f, {}, true } },
-        { "heart_gate",     { "Gate", K::Toggle, 0.0f, {}, true } },
-    };
-    static juce::StringArray slotsList = [] { juce::StringArray t; for (int i = 0; i < numSlots; ++i) t.add ("Slot " + juce::String (i + 1)); return t; }();
+    // Mirror: the linked stone's sound, heard backwards in overlapping pieces
     static const std::vector<ModParam> mirror = {
-        { "mirror_target", { "Copy to", K::Choice, choiceValue (7, numSlots), slotsList, true } },
-        { "mirror_shift",  { "Shift", K::Knob, 0.5f, {}, true } },
-        { "mirror_level",  { "Level", K::Knob, 1.0f, {}, true } },
+        { "mirror_length", { "Length", K::Knob, 0.55f, {}, true } },
+        { "mirror_sync",   { "Sync", K::Toggle, 1.0f, {}, true } },
+        { "mirror_div",    { "Division", K::Choice, choiceValue (2, 5), mirrorDivisionNames(), true } },
+        { "mirror_mix",    { "Mix", K::Knob, 1.0f, {}, true } },
+        { "mirror_only",   { "Effect Only", K::Toggle, 1.0f, {}, true } },
+    };
+    // Morph: two saved setups of the linked stone, and a knob to sweep between them.
+    // Save A / Save B are buttons in the window, not parameters (ids containing "_save").
+    static const std::vector<ModParam> morph = {
+        { "morph_amount", { "Morph", K::Knob, 0.0f, {}, true } },
+        { "morph_glide",  { "Glide", K::Knob, 0.1f, {}, true } },
+        { "morph_saveA",  { "Save A", K::Toggle, 0.0f, {}, true } },
+        { "morph_saveB",  { "Save B", K::Toggle, 0.0f, {}, true } },
+    };
+    static juce::StringArray senseTargets = [] { juce::StringArray t; for (int i = 0; i < numControls; ++i) t.add ("Control " + juce::String (i + 1)); t.add ("All main"); return t; }();
+    static juce::StringArray senseTargets2 = [] { juce::StringArray t { "Off" }; for (int i = 0; i < numControls; ++i) t.add ("Control " + juce::String (i + 1)); return t; }();
+    // Sense: another track (or this one) moves the linked stone's controls
+    static const std::vector<ModParam> sense = {
+        { "sense_source",  { "Listen To", K::Choice, choiceValue (0, 2), { "Side chain", "This track" }, true } },
+        { "sense_target",  { "Target", K::Choice, choiceValue (0, numControls + 1), senseTargets, true } },
+        { "sense_depth",   { "Depth", K::Knob, 0.8f, {}, true } },
+        { "sense_band",    { "Band", K::Choice, choiceValue (0, 3), { "Full", "Lows", "Highs" }, true } },
+        { "sense_attack",  { "Attack", K::Knob, 0.2f, {}, true } },
+        { "sense_release", { "Release", K::Knob, 0.4f, {}, true } },
+        { "sense_target2", { "Target 2", K::Choice, choiceValue (0, numControls + 1), senseTargets2, true } },
+        { "sense_depth2",  { "Depth 2", K::Knob, 0.5f, {}, true } },
     };
     if (type == Fate) return fate;
-    if (type == Heart) return heart;
     if (type == Mirror) return mirror;
+    if (type == Morph) return morph;
+    if (type == Sense) return sense;
     return none;
 }
+
+inline float mirrorLengthSeconds (float v) { return mapLog (v, 0.05f, mirrorMaxSeconds); }
 
 inline juce::String formatModParam (const char* id, float v)
 {
     const juce::String s (id);
-    if (s == "fate_glide" || s == "heart_glide") return juce::String ((int) (v * v * 500.0f)) + " ms";
-    if (s == "mirror_shift") { const int p = juce::roundToInt ((v - 0.5f) * 200.0f); return (p > 0 ? "+" : "") + juce::String (p) + "%"; }
+    if (s == "fate_glide" || s == "morph_glide") return juce::String ((int) (v * v * 2000.0f)) + " ms";
+    if (s == "morph_amount") return v < 0.005f ? "A" : v > 0.995f ? "B" : juce::String (juce::roundToInt ((1.0f - v) * 100.0f)) + " A / " + juce::String (juce::roundToInt (v * 100.0f)) + " B";
+    if (s == "sense_depth" || s == "sense_depth2") { const int p = juce::roundToInt ((v - 0.5f) * 200.0f); return (p > 0 ? "+" : "") + juce::String (p) + "%"; }
+    if (s == "sense_attack") return juce::String (mapLog (v, 0.5f, 100.0f), 1) + " ms";
+    if (s == "sense_release") return juce::String ((int) mapLog (v, 10.0f, 2000.0f)) + " ms";
+    if (s == "mirror_length") { const float t = mirrorLengthSeconds (v); return t < 1.0f ? juce::String ((int) (t * 1000.0f)) + " ms" : juce::String (t, 2) + " s"; }
     return pct (v);
 }
 // ---- Control banks ---------------------------------------------------------
@@ -487,8 +513,54 @@ inline const std::vector<ControlDef>& coreControls (int type)
         { { "Squash", K::Knob, 0.4f, {}, true }, { "Ratio", K::Knob, 0.4f, {}, true }, { "Speed", K::Knob, 0.5f, {}, true },
           { "Mix", K::Knob, 1.0f, {}, true },
           { "Auto Makeup", K::Toggle, 1.0f, {}, false }, { "Knee", K::Knob, 0.5f, {}, false },
-          { "Detector HP", K::Knob, 0.1f, {}, false }, { "Output", K::Knob, 0.5f, {}, false } },
-        {}, {}, {}, {}, {},
+          { "Detector HP", K::Knob, 0.1f, {}, false }, { "Output", K::Knob, 0.5f, {}, false },
+          { "Key", K::Choice, choiceValue (0, 2), { "Self", "Side chain" }, false } },
+        // Possess: vocoder
+        { { "Carrier", K::Choice, choiceValue (0, 4), { "Synth", "Side chain", "Drone", "Noise" }, true },
+          { "Formant", K::Knob, 0.5f, {}, true }, { "Clarity", K::Knob, 0.5f, {}, true }, { "Mix", K::Knob, 1.0f, {}, true },
+          { "Bands", K::Choice, choiceValue (2, 4), { "8", "12", "16", "24" }, false },
+          { "Wave", K::Choice, choiceValue (0, 3), { "Saw", "Square", "Buzz" }, false },
+          { "Note", K::Knob, 24.0f / 72.0f, {}, false },
+          { "Chord", K::Choice, choiceValue (0, 6), { "Single", "Octave", "Fifth", "Major", "Minor", "Sus4" }, false },
+          { "Glide", K::Knob, 0.0f, {}, false }, { "Breath", K::Knob, 0.1f, {}, false },
+          { "Sibilance", K::Knob, 0.3f, {}, false }, { "Release", K::Knob, 0.4f, {}, false },
+          { "Width", K::Knob, 0.3f, {}, false }, { "Output", K::Knob, 0.5f, {}, false },
+          { "Voice", K::Choice, choiceValue (0, 2), { "This track", "Side chain" }, false } },
+        // Frost: spectral freeze and blur
+        { { "Blur", K::Knob, 0.4f, {}, true }, { "Freeze", K::Toggle, 0.0f, {}, true }, { "Smear", K::Knob, 0.2f, {}, true },
+          { "Mix", K::Knob, 0.5f, {}, true },
+          { "Shift", K::Knob, 0.5f, {}, false }, { "Tilt", K::Knob, 0.5f, {}, false }, { "Sparse", K::Knob, 0.0f, {}, false },
+          { "Width", K::Knob, 0.5f, {}, false }, { "Freeze Fade", K::Knob, 0.3f, {}, false } },
+        // Transform: transient shaper
+        { { "Attack", K::Knob, 0.65f, {}, true }, { "Sustain", K::Knob, 0.5f, {}, true }, { "Speed", K::Knob, 0.5f, {}, true },
+          { "Mix", K::Knob, 1.0f, {}, true },
+          { "Focus", K::Knob, 0.1f, {}, false }, { "Output", K::Knob, 0.5f, {}, false }, { "Link", K::Toggle, 1.0f, {}, false } },
+        // Growth: sub and octaves
+        { { "Sub", K::Knob, 0.6f, {}, true }, { "Deep", K::Knob, 0.0f, {}, true }, { "Growl", K::Knob, 0.2f, {}, true },
+          { "Mix", K::Knob, 1.0f, {}, true },
+          { "Tone", K::Knob, 0.4f, {}, false }, { "Dry", K::Knob, 1.0f, {}, false }, { "Focus", K::Knob, 0.4f, {}, false },
+          { "Up", K::Knob, 0.0f, {}, false }, { "Gate", K::Knob, 0.15f, {}, false } },
+        // Recall: always-listening micro-looper
+        { { "Length", K::Knob, 0.5f, {}, true },
+          { "Speed", K::Choice, choiceValue (4, 6), { "-2x", "-1x", "-1/2x", "1/2x", "1x", "2x" }, true },
+          { "Capture", K::Toggle, 0.0f, {}, true }, { "Mix", K::Knob, 0.5f, {}, true },
+          { "Sync", K::Toggle, 1.0f, {}, false },
+          { "Division", K::Choice, choiceValue (3, 6), { "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars" }, false },
+          { "Stretch", K::Toggle, 0.0f, {}, false }, { "Clock", K::Knob, 1.0f, {}, false }, { "Envelope", K::Toggle, 0.0f, {}, false },
+          { "Chop", K::Knob, 0.0f, {}, false }, { "Fade", K::Knob, 0.3f, {}, false }, { "Overdub", K::Knob, 0.0f, {}, false },
+          { "Warble", K::Knob, 0.0f, {}, false }, { "Blur", K::Knob, 0.0f, {}, false } },
+        // Lens: tilt EQ and exciter
+        { { "Tilt", K::Knob, 0.5f, {}, true }, { "Air", K::Knob, 0.0f, {}, true }, { "Sparkle", K::Knob, 0.0f, {}, true },
+          { "Mix", K::Knob, 1.0f, {}, true },
+          { "Pivot", K::Knob, 0.5f, {}, false }, { "Low", K::Knob, 0.5f, {}, false }, { "Sparkle Freq", K::Knob, 0.5f, {}, false },
+          { "Output", K::Knob, 0.5f, {}, false } },
+        // Teleport: warped vinyl
+        { { "Warp", K::Knob, 0.3f, {}, true }, { "Lag", K::Knob, 0.3f, {}, true }, { "Crackle", K::Knob, 0.2f, {}, true },
+          { "Mix", K::Knob, 1.0f, {}, true },
+          { "RPM", K::Choice, choiceValue (0, 3), { "33", "45", "78" }, false }, { "Drift", K::Knob, 0.3f, {}, false },
+          { "Tone", K::Knob, 0.5f, {}, false }, { "Wear", K::Knob, 0.2f, {}, false }, { "Rumble", K::Knob, 0.1f, {}, false },
+          { "Width", K::Knob, 0.3f, {}, false }, { "Brake", K::Toggle, 0.0f, {}, false }, { "Brake Time", K::Knob, 0.4f, {}, false } },
+        {}, {}, {}, {}, {}, {},
     };
     if (type <= None || type >= NumCoreTypes) return none;
     return banks[type];

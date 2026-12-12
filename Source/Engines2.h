@@ -71,18 +71,47 @@ struct FuryEngine
     Biquad pre, post, dc;
     float gateEnv = 0.0f;
     MixRamp mix;
+    double prevV[2] {}, prevF[2] {};
+    int prevType = -1;
+    float driveLast = -1.0f, outLast = -1.0f;   // Drive and Output ramp sample by sample (they move a lot of gain)
 
     void prepare (double s) { sr = s; reset(); }
-    void reset() { pre.reset(); post.reset(); dc.reset(); gateEnv = 0.0f; mix.last = 0.0f; }
+    void reset() { pre.reset(); post.reset(); dc.reset(); gateEnv = 0.0f; mix.last = 0.0f; prevV[0] = prevV[1] = prevF[0] = prevF[1] = 0.0; prevType = -1; driveLast = outLast = -1.0f; }
+
+    // The three shapes, and their antiderivatives. Antiderivative anti-aliasing (ADAA):
+    // instead of shaping each sample, average the shape across the step between
+    // samples. Hard edges then stop throwing harmonics above the audible range
+    // back down as fizz. Works on top of oversampling.
+    static double logCosh (double x) { const double a = std::abs (x); return a + std::log1p (std::exp (-2.0 * a)) - 0.69314718055994531; }
+    static double shape (int type, double v, double asym)
+    {
+        if (type == 0) { const double t = 0.25 * v + 0.25; return 4.0 * std::abs (t - std::round (t)) - 1.0; }
+        if (type == 1) return juce::jlimit (-1.0, 1.0, v) * 0.8 + std::tanh (v * 3.0) * 0.2;
+        const double k = 1.0 - asym, m = 1.0 + asym * 0.5;
+        return v >= 0.0 ? std::tanh (v) : std::tanh (v * k) * m;
+    }
+    static double antiderivative (int type, double v, double asym)
+    {
+        if (type == 0) { const double t = 0.25 * v + 0.25; const double u = t - std::round (t); return 4.0 * (2.0 * u * std::abs (u) - u); }
+        if (type == 1)
+        {
+            const double clip = std::abs (v) <= 1.0 ? 0.5 * v * v : std::abs (v) - 0.5;
+            return 0.8 * clip + 0.2 * logCosh (3.0 * v) / 3.0;
+        }
+        const double k = 1.0 - asym, m = 1.0 + asym * 0.5;
+        return v >= 0.0 ? logCosh (v) : m * logCosh (k * v) / k;
+    }
 
     void process (juce::dsp::AudioBlock<float>& block, const Controls& c, const Context&)
     {
         const int numCh = juce::jmin (2, (int) block.getNumChannels()), n = (int) block.getNumSamples();
-        const float drive = juce::Decibels::decibelsToGain (c[0] * 40.0f);
+        const float driveTarget = juce::Decibels::decibelsToGain (c[0] * 40.0f);
+        if (driveLast < 0.0f) driveLast = driveTarget;
         const int type = choiceIndex (c[2], 3);
         const float asym = c[4] * 0.6f;
         const float gateThr = c[5] * c[5] * 0.1f;
-        const float out = juce::Decibels::decibelsToGain (c[7] * 18.0f - 12.0f);
+        const float outTarget = juce::Decibels::decibelsToGain (c[7] * 18.0f - 12.0f);
+        if (outLast < 0.0f) outLast = outTarget;
         pre.highpass (sr, mapLog (c[6], 20.0f, 800.0f));
         post.lowpass (sr, mapLog (c[1], 1000.0f, 20000.0f));
         dc.highpass (sr, 12.0f);
@@ -95,27 +124,29 @@ struct FuryEngine
             const float open = gateThr <= 0.0f || level > gateThr ? 1.0f : 0.0f;
             gateEnv += (open - gateEnv) * (open > gateEnv ? gA : gR);
             const float m = mix.at (c[3], i, n);
+            const float t = (float) (i + 1) / (float) n;
+            const float drive = driveLast + (driveTarget - driveLast) * t;
+            const float out = outLast + (outTarget - outLast) * t;
 
             for (int ch = 0; ch < numCh; ++ch)
             {
                 const float x = block.getSample (ch, i);
-                float v = pre.process (x, ch) * drive + asym * 0.3f;
-                float y;
-                if (type == 0)        // Fold: wraps loud peaks back on themselves
-                {
-                    const float t = 0.25f * v + 0.25f;
-                    y = 4.0f * std::abs (t - std::round (t)) - 1.0f;
-                }
-                else if (type == 1)   // Fuzz: hard, buzzy
-                    y = juce::jlimit (-1.0f, 1.0f, v) * 0.8f + std::tanh (v * 3.0f) * 0.2f;
-                else                  // Tube: lopsided, rich
-                    y = v >= 0.0f ? std::tanh (v) : std::tanh (v * (1.0f - asym)) * (1.0f + asym * 0.5f);
+                // Fold wraps loud peaks back on themselves; Fuzz is hard and buzzy; Tube is lopsided and rich
+                const double v = (double) (pre.process (x, ch) * drive + asym * 0.3f);
+                const double F = antiderivative (type, v, asym);
+                const double dv = v - prevV[ch];
+                float y = std::abs (dv) > 1e-5 && prevType == type
+                              ? (float) ((F - prevF[ch]) / dv)
+                              : (float) shape (type, 0.5 * (v + prevV[ch]), asym);
+                prevV[ch] = v; prevF[ch] = F;
 
                 y = dc.process (post.process (y, ch), ch) * 0.5f * out * gateEnv;
                 block.setSample (ch, i, x + (y - x) * m);
             }
         }
         mix.last = c[3];
+        prevType = type;
+        driveLast = driveTarget; outLast = outTarget;
     }
 };
 
@@ -124,25 +155,87 @@ struct FuryEngine
 // with its own phase for each channel
 struct Shifter
 {
+    // Two overlapping read taps sweep through a delay line at the new speed.
+    // Each time a tap restarts (silently, at the bottom of its fade) it searches
+    // a few milliseconds around its new position for the spot whose recent
+    // waveform best matches what the other tap is playing, so the two line up
+    // as they cross-fade. This removes most of the warble and phasing of a plain
+    // two-tap shifter (the same idea as SOLA / WSOLA time stretching).
     std::vector<float> buf[2];
     int wpos = 0;
     double ph[2] {};
+    float prevP[2][2] {};
+    float offset[2][2] {};
+    int search = 256;                 // +/- samples searched (about 5 ms)
+    double sr = 44100.0;
 
-    void prepare (double sr) { for (auto& b : buf) b.assign ((size_t) (sr * 0.4) + 8, 0.0f); reset(); }
-    void reset() { for (auto& b : buf) std::fill (b.begin(), b.end(), 0.0f); wpos = 0; ph[0] = ph[1] = 0.0; }
-    void write (float l, float r) { buf[0][(size_t) wpos] = l; buf[1][(size_t) wpos] = r; }
+    void prepare (double s)
+    {
+        sr = s;
+        search = juce::jmax (32, (int) (s * 0.005));
+        for (auto& b : buf) b.assign ((size_t) (s * 0.4) + (size_t) search * 2 + 64, 0.0f);
+        reset();
+    }
+    void reset()
+    {
+        for (auto& b : buf) std::fill (b.begin(), b.end(), 0.0f);
+        wpos = 0; ph[0] = ph[1] = 0.0; writeFade = 0.0f;
+        for (int c = 0; c < 2; ++c) { prevP[c][0] = 0.0f; prevP[c][1] = 0.5f; offset[c][0] = offset[c][1] = 0.0f; }
+    }
+    float writeFade = 0.0f;
+    void write (float l, float r)
+    {
+        writeFade = juce::jmin (1.0f, writeFade + 1.0f / (0.01f * (float) sr));
+        const float g = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * writeFade);
+        buf[0][(size_t) wpos] = l * g; buf[1][(size_t) wpos] = r * g;
+    }
     void advance() { wpos = (wpos + 1) % (int) buf[0].size(); }
+
+    float at (int ch, float delay) const { return hermite (buf[ch].data(), (int) buf[ch].size(), (float) wpos - delay); }
+
+    float bestOffset (int ch, float baseDelay, float otherDelay) const
+    {
+        // Compare the last few milliseconds before each read point (every 2nd sample)
+        const int len = (int) buf[ch].size();
+        const int span = juce::jmax (32, (int) (sr * 0.004));
+        auto sample = [&] (float d) { int i = (int) std::floor ((float) wpos - d); i %= len; if (i < 0) i += len; return buf[ch][(size_t) i]; };
+        const int stride = juce::jmax (2, (int) std::round (sr / 24000.0));   // same cost at any sample rate
+        float best = 0.0f, bestScore = -1e30f;
+        for (int off = -search; off <= search; off += stride)
+        {
+            float xy = 0.0f, yy = 1e-9f;
+            for (int k = 0; k < span; k += stride)
+            {
+                const float x = sample (otherDelay + (float) k);
+                const float y = sample (baseDelay + (float) (off + k));
+                xy += x * y; yy += y * y;
+            }
+            const float score = xy / std::sqrt (yy);
+            if (score > bestScore) { bestScore = score; best = (float) off; }
+        }
+        return best;
+    }
 
     // ratio > 1 = higher pitch. window in samples.
     float read (int ch, float ratio, float window)
     {
         ph[ch] += (1.0 - ratio) / window;
         ph[ch] -= std::floor (ph[ch]);
-        const float p1 = (float) ph[ch], p2 = std::fmod (p1 + 0.5f, 1.0f);
-        const float w1 = std::pow (std::sin (juce::MathConstants<float>::pi * p1), 2.0f);
-        const int len = (int) buf[ch].size();
-        return w1 * hermite (buf[ch].data(), len, (float) wpos - (2.0f + p1 * window))
-             + (1.0f - w1) * hermite (buf[ch].data(), len, (float) wpos - (2.0f + p2 * window));
+        const float p[2] { (float) ph[ch], (float) std::fmod (ph[ch] + 0.5, 1.0) };
+        const float base = 4.0f + (float) search;
+        float d[2];
+        for (int t = 0; t < 2; ++t) d[t] = base + p[t] * window + offset[ch][t];
+        for (int t = 0; t < 2; ++t)
+        {
+            if (std::abs (p[t] - prevP[ch][t]) > 0.5f)   // this tap just restarted, at zero volume
+            {
+                offset[ch][t] = bestOffset (ch, base + p[t] * window, d[1 - t]);
+                d[t] = base + p[t] * window + offset[ch][t];
+            }
+            prevP[ch][t] = p[t];
+        }
+        const float w = std::pow (std::sin (juce::MathConstants<float>::pi * p[0]), 2.0f);
+        return w * at (ch, d[0]) + (1.0f - w) * at (ch, d[1]);
     }
 };
 
@@ -201,6 +294,7 @@ struct SwarmEngine
     int wpos = 0;
     double ph = 0.0;
     float fb[2] {}, ap[2][6] {};
+    int lastMode = -1;
     MixRamp mix;
 
     void prepare (double s) { sr = s; for (auto& l : line) l.assign ((size_t) (sr * 0.06) + 8, 0.0f); reset(); }
@@ -217,6 +311,7 @@ struct SwarmEngine
         const int numCh = juce::jmin (2, (int) block.getNumChannels()), n = (int) block.getNumSamples();
         const float rate = mapLog (c[0], 0.02f, 8.0f), depth = c[1];
         const int mode = choiceIndex (c[2], 3);
+        if (mode != lastMode) { if ((mode == 2) != (lastMode == 2)) fb[0] = fb[1] = 0.0f; lastMode = mode; }   // feedback paths differ between phaser and delays
         const float feedback = (c[4] - 0.5f) * 1.8f;
         const int voices = 1 + choiceIndex (c[5], 4);
         const float width = c[6] * 0.25f;
@@ -247,6 +342,7 @@ struct SwarmEngine
                     }
                     fb[ch] = v;
                     y = 0.5f * (x + v);
+                    line[ch][(size_t) wpos] = x;   // keep recording, so switching to Chorus or Flanger plays fresh audio
                 }
                 else
                 {
@@ -277,20 +373,77 @@ struct SwarmEngine
 // tape-stop the last slice. Short fades at every edge so nothing clicks.
 struct ShardEngine
 {
+    // Every stutter is played by short "grains" that fade in and out with smooth
+    // (raised-cosine) curves. A repeat is a chain of grains, each starting as the
+    // previous one fades out, so the loop point is a crossfade, never a jump.
+    // When a stutter ends, its last grain fades out while the live sound fades back in.
+    struct Grain
+    {
+        bool on = false;
+        double pos = 0.0;          // read position in the buffer
+        float rate = 1.0f;         // samples read per output sample (negative = backwards)
+        float decel = 0.0f;        // tape stop: how fast the rate falls
+        int age = 0, life = 0, fadeIn = 1, fadeOut = 1;
+    };
+    static constexpr int maxGrains = 6;
+
     double sr = 44100.0;
     std::vector<float> buf[2];
     int wpos = 0;
     double sliceCounter = 0.0, lastSlice = -1.0;
-    int action = 0;                       // 0 none, 1 repeat, 2 reverse, 3 stop
-    float start = 0.0f, readPos = 0.0f, rate = 1.0f, loopLen = 1.0f, fade = 0.0f, remaining = 0.0f;
+    std::array<Grain, maxGrains> grains;
+    // the current stutter
+    int action = 0;                // 0 none, 1 repeat, 2 reverse, 3 stop
+    int eventLeft = 0, untilNextGrain = 0, repeatPeriod = 0;
+    double repeatStart = 0.0;
+    float repeatRate = 1.0f;
+    int fadeLen = 192;
+    float writeFade = 0.0f;   // after a reset the recording fades in, so a repeat never plays "silence, then a jump"
     Rng rng;
     MixRamp mix;
 
-    void prepare (double s) { sr = s; for (auto& b : buf) b.assign ((size_t) (sr * 4.5) + 8, 0.0f); reset(); }
+    void prepare (double s)
+    {
+        sr = s;
+        for (auto& b : buf) b.assign ((size_t) (sr * 4.5) + 8, 0.0f);
+        reset();
+    }
     void reset()
     {
         for (auto& b : buf) std::fill (b.begin(), b.end(), 0.0f);
-        wpos = 0; sliceCounter = 0.0; lastSlice = -1.0; action = 0; fade = 0.0f; remaining = 0.0f; mix.last = 0.0f;
+        wpos = 0; sliceCounter = 0.0; lastSlice = -1.0;
+        for (auto& g : grains) g = Grain{};
+        action = 0; eventLeft = untilNextGrain = repeatPeriod = 0;
+        writeFade = 0.0f;
+        mix.last = 0.0f;
+    }
+
+    static float curve (float x) { x = juce::jlimit (0.0f, 1.0f, x); return 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * x); }
+
+    void startGrain (double pos, float rate, float decel, int life, int fIn, int fOut)
+    {
+        // Use a free slot; if none, the oldest
+        int slot = 0, oldest = -1;
+        for (int k = 0; k < maxGrains; ++k)
+        {
+            if (! grains[(size_t) k].on) { slot = k; oldest = -2; break; }
+            if (grains[(size_t) k].age > oldest) { oldest = grains[(size_t) k].age; slot = k; }
+        }
+        auto& g = grains[(size_t) slot];
+        g.on = true; g.pos = pos; g.rate = rate; g.decel = decel; g.age = 0;
+        g.life = juce::jmax (2, life); g.fadeIn = juce::jmax (1, fIn); g.fadeOut = juce::jmax (1, fOut);
+    }
+
+    // End whatever is playing: every grain fades out from where it is now
+    void releaseAll()
+    {
+        for (auto& g : grains)
+            if (g.on)
+            {
+                const int left = g.life - g.age;
+                if (left > fadeLen) { g.life = g.age + fadeLen; g.fadeOut = fadeLen; }
+            }
+        action = 0;
     }
 
     void process (juce::dsp::AudioBlock<float>& block, const Controls& c, const Context& ctx, double ppq, bool playing)
@@ -298,16 +451,18 @@ struct ShardEngine
         static const double sizes[] = { 0.125, 0.25, 0.5, 1.0, 2.0, 4.0 };
         const int numCh = juce::jmin (2, (int) block.getNumChannels()), n = (int) block.getNumSamples();
         const double beats = sizes[choiceIndex (c[1], 6)];
-        const float sliceLen = juce::jlimit (64.0f, (float) buf[0].size() * 0.45f, (float) (beats * 60.0 / juce::jmax (20.0, ctx.bpm) * sr));
+        const int len = (int) buf[0].size();
+        const float sliceLen = juce::jlimit (64.0f, (float) len * 0.45f, (float) (beats * 60.0 / juce::jmax (20.0, ctx.bpm) * sr));
         const float wRepeat = c[2], wReverse = c[4], wStop = c[5];
         const float pitch = std::pow (2.0f, (std::round (c[6] * 24.0f - 12.0f)) / 12.0f);
-        const int len = (int) buf[0].size();
-        const float fadeStep = 1.0f / (0.004f * (float) sr);
+        fadeLen = juce::jmax (16, (int) (sr * 0.005));   // 5 ms curves
 
         for (int i = 0; i < n; ++i)
         {
             const float xl = block.getSample (0, i), xr = numCh > 1 ? block.getSample (1, i) : xl;
-            buf[0][(size_t) wpos] = xl; buf[1][(size_t) wpos] = xr;
+            writeFade = juce::jmin (1.0f, writeFade + 1.0f / (0.01f * (float) sr));
+            const float wf = curve (writeFade);
+            buf[0][(size_t) wpos] = xl * wf; buf[1][(size_t) wpos] = xr * wf;
 
             // Which slice are we in?
             double slice;
@@ -317,44 +472,69 @@ struct ShardEngine
             if (slice != lastSlice)
             {
                 lastSlice = slice;
-                action = 0;
+                if (action != 0) releaseAll();   // the previous stutter fades out as this slice begins
                 if (rng.next01() < c[0])
                 {
                     const float total = wRepeat + wReverse + wStop + 1.0e-6f;
                     const float r = rng.next01() * total;
                     action = r < wRepeat ? 1 : r < wRepeat + wReverse ? 2 : 3;
-                    start = (float) wpos - sliceLen;
-                    readPos = 0.0f;
-                    rate = 1.0f;
-                    loopLen = sliceLen;
+                    eventLeft = (int) sliceLen;
+                    const double sliceStart = (double) wpos - (double) sliceLen;   // the slice that just played
                     if (action == 1)
                     {
                         const int div = 1 << (int) (rng.next01() * (1.0f + c[7] * 3.0f));   // 1, 2, 4 or 8 repeats
-                        loopLen = juce::jmax (64.0f, sliceLen / (float) div);
-                        rate = pitch;
+                        const float loopLen = juce::jmax (64.0f, sliceLen / (float) div);
+                        repeatRate = pitch;
+                        repeatPeriod = juce::jmax (32, (int) (loopLen / repeatRate));
+                        repeatStart = sliceStart;
+                        untilNextGrain = 0;
                     }
-                    remaining = sliceLen;
+                    else if (action == 2)
+                    {
+                        // Backwards from the end of the slice; the start matches the live sound, so it fades in cleanly
+                        startGrain ((double) wpos - 1.0, -1.0f, 0.0f, (int) sliceLen + fadeLen, fadeLen, fadeLen);
+                    }
+                    else
+                    {
+                        // Tape stop: slows to a halt across the slice, fading out as it stops
+                        startGrain ((double) wpos - 2.0, 1.0f, 1.0f / sliceLen, (int) sliceLen, fadeLen, juce::jmax (fadeLen, (int) (sliceLen * 0.35f)));
+                    }
                 }
+                else action = 0;
             }
 
-            float target = action != 0 && remaining > 64.0f ? 1.0f : 0.0f;
-            fade += juce::jlimit (-fadeStep, fadeStep, target - fade);
-
-            float wl = xl, wr = xr;
-            if (action != 0)
+            // Repeats: a new grain every period, each overlapping the last by one fade
+            if (action == 1)
             {
-                float pos;
-                if (action == 1)      { pos = start + std::fmod (readPos, loopLen); readPos += rate; }
-                else if (action == 2) { pos = start + sliceLen - readPos; readPos += 1.0f; }
-                else                  { pos = start + readPos; rate = juce::jmax (0.0f, rate - 1.0f / sliceLen); readPos += rate; }
-                wl = hermite (buf[0].data(), len, pos);
-                wr = hermite (buf[1].data(), len, pos);
-                remaining -= 1.0f;
-                if (remaining <= 0.0f) action = 0;
+                if (untilNextGrain <= 0)
+                {
+                    const int f = juce::jmin (fadeLen, repeatPeriod / 3);
+                    startGrain (repeatStart, repeatRate, 0.0f, repeatPeriod + f, f, f);
+                    untilNextGrain = repeatPeriod;
+                }
+                --untilNextGrain;
             }
+            if (action != 0 && --eventLeft <= 0) releaseAll();
+
+            // Mix the grains
+            float wl = 0.0f, wr = 0.0f, wsum = 0.0f;
+            for (auto& g : grains)
+            {
+                if (! g.on) continue;
+                const float e = curve ((float) g.age / (float) g.fadeIn) * curve ((float) (g.life - g.age) / (float) g.fadeOut);
+                double p = std::fmod (g.pos, (double) len); if (p < 0.0) p += len;
+                wl += hermite (buf[0].data(), len, (float) p) * e;
+                wr += hermite (buf[1].data(), len, (float) p) * e;
+                wsum += e;
+                g.pos += g.rate;
+                if (g.decel > 0.0f) g.rate = juce::jmax (0.0f, g.rate - g.decel);
+                if (++g.age >= g.life) g.on = false;
+            }
+            // The live sound fills whatever the grains leave
+            const float dryGain = 1.0f - juce::jmin (1.0f, wsum);
+            const float ol = wl + xl * dryGain, or_ = wr + xr * dryGain;
 
             const float m = mix.at (c[3], i, n);
-            const float ol = xl + (wl - xl) * fade, or_ = xr + (wr - xr) * fade;
             block.setSample (0, i, xl + (ol - xl) * m);
             if (numCh > 1) block.setSample (1, i, xr + (or_ - xr) * m);
             wpos = (wpos + 1) % len;
@@ -373,11 +553,13 @@ struct MistEngine
     int wpos = 0;
     std::array<Grain, 40> grains;
     float countdown = 0.0f;
+    bool wasFrozen = false;
+    int seamFade = 0;
     Rng rng;
     MixRamp mix;
 
-    void prepare (double s) { sr = s; for (auto& b : buf) b.assign ((size_t) (sr * 2.5) + 8, 0.0f); reset(); }
-    void reset() { for (auto& b : buf) std::fill (b.begin(), b.end(), 0.0f); wpos = 0; for (auto& g : grains) g.on = false; countdown = 0.0f; mix.last = 0.0f; }
+    void prepare (double s) { sr = s; for (auto& b : buf) b.assign ((size_t) (sr * 4.5) + 8, 0.0f); reset(); }
+    void reset() { for (auto& b : buf) std::fill (b.begin(), b.end(), 0.0f); wpos = 0; for (auto& g : grains) g.on = false; countdown = 0.0f; wasFrozen = false; seamFade = -1; mix.last = 0.0f; }
 
     void process (juce::dsp::AudioBlock<float>& block, const Controls& c, const Context&)
     {
@@ -391,11 +573,31 @@ struct MistEngine
         const float reverseChance = c[7], width = c[8];
         const int len = (int) buf[0].size();
         const float norm = 1.0f / std::sqrt (juce::jmax (1.0f, density * size / (float) sr));
+        const int seamLen = juce::jmax (16, (int) (sr * 0.006));
+        if (wasFrozen && ! freeze)
+        {
+            // Unfreezing: new sound is about to be written right after the frozen sound.
+            // Fade the frozen end out, and the new start in, so grains never cross a hard seam.
+            for (int j = 0; j < seamLen; ++j)
+            {
+                int k = wpos - 1 - j; if (k < 0) k += len;
+                const float g = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * (float) j / (float) seamLen);
+                buf[0][(size_t) k] *= g; buf[1][(size_t) k] *= g;
+            }
+            seamFade = seamLen;
+        }
+        wasFrozen = freeze;
+        if (seamFade < 0) seamFade = seamLen;   // first audio after a reset fades in too
 
         for (int i = 0; i < n; ++i)
         {
             const float xl = block.getSample (0, i), xr = numCh > 1 ? block.getSample (1, i) : xl;
-            if (! freeze) { buf[0][(size_t) wpos] = xl; buf[1][(size_t) wpos] = xr; wpos = (wpos + 1) % len; }
+            if (! freeze)
+            {
+                float g = 1.0f;
+                if (seamFade > 0) { g = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * (float) (seamLen - seamFade) / (float) seamLen); --seamFade; }
+                buf[0][(size_t) wpos] = xl * g; buf[1][(size_t) wpos] = xr * g; wpos = (wpos + 1) % len;
+            }
 
             if ((countdown -= 1.0f) <= 0.0f)
             {
@@ -408,8 +610,13 @@ struct MistEngine
                         const bool rev = rng.next01() < reverseChance;
                         g.on = true; g.len = size; g.age = 0.0f;
                         g.step = rev ? -ratio : ratio;
-                        // Start far enough back that a forward grain never overtakes the write head
-                        g.pos = (float) wpos - 8.0f - size * juce::jmax (1.0f, ratio) - rng.next01() * spray;
+                        // The whole grain must stay inside safely recorded audio: never overtaking the
+                        // write head, and never reaching back into audio that gets overwritten while it plays
+                        const float travel = size * ratio;                           // how far the grain moves
+                        const float newest = (float) wpos - 8.0f - (rev ? 0.0f : juce::jmax (0.0f, travel - size));
+                        const float oldestAllowed = (float) wpos - (float) len + size + 64.0f + (rev ? travel : 0.0f);
+                        const float room = juce::jmax (0.0f, newest - (rev ? 0.0f : size) - oldestAllowed);
+                        g.pos = newest - (rev ? 0.0f : size) - juce::jmin (room, rng.next01() * spray);
                         const float pan = rng.nextBi() * width;
                         g.panL = std::sqrt (0.5f * (1.0f - pan)); g.panR = std::sqrt (0.5f * (1.0f + pan));
                         break;
@@ -584,9 +791,12 @@ struct AnchorEngine
     void prepare (double s) { sr = s; reset(); }
     void reset() { env = 0.0f; gainDb = 0.0f; det.reset(); mix.last = 0.0f; }
 
-    void process (juce::dsp::AudioBlock<float>& block, const Controls& c, const Context&)
+    void process (juce::dsp::AudioBlock<float>& block, const Controls& c, const Context& ctx)
     {
         const int numCh = juce::jmin (2, (int) block.getNumChannels()), n = (int) block.getNumSamples();
+        // Key: listen to this track, or to the side chain track picked in the host
+        const bool keyed = choiceIndex (c[8], 2) == 1;
+        const float* key[2] { ctx.side[0], ctx.side[1] != nullptr ? ctx.side[1] : ctx.side[0] };
         const float thr = -c[0] * 50.0f;
         const float ratio = mapLog (c[1], 1.5f, 20.0f);
         const float attack = mapLog (c[2], 0.0005f, 0.03f), release = mapLog (c[2], 0.03f, 0.8f);
@@ -600,7 +810,14 @@ struct AnchorEngine
         for (int i = 0; i < n; ++i)
         {
             float level = 0.0f;
-            for (int ch = 0; ch < numCh; ++ch) level = juce::jmax (level, std::abs (det.process (block.getSample (ch, i), ch)));
+            if (keyed)
+            {
+                // No side chain connected means nothing to listen to: no squash
+                for (int ch = 0; ch < 2; ++ch)
+                    level = juce::jmax (level, std::abs (det.process (key[ch] != nullptr ? key[ch][i] : 0.0f, ch)));
+            }
+            else
+                for (int ch = 0; ch < numCh; ++ch) level = juce::jmax (level, std::abs (det.process (block.getSample (ch, i), ch)));
             const float lDb = juce::Decibels::gainToDecibels (level, -100.0f);
             const float over = lDb - thr;
             float red = 0.0f;
@@ -613,6 +830,207 @@ struct AnchorEngine
             {
                 const float x = block.getSample (ch, i);
                 block.setSample (ch, i, x + (x * g - x) * m);
+            }
+        }
+        mix.last = c[3];
+    }
+};
+
+//==============================================================================
+// POSSESS: vocoder. Your track (the modulator) shapes a carrier:
+// a synth played from MIDI, a side chain track, a held drone, or noise.
+struct PossessEngine
+{
+    static constexpr int maxBands = 24, maxVoices = 8;
+    double sr = 44100.0;
+
+    struct Band
+    {
+        Biquad mod1, mod2, car1, car2;   // two stages each for clean, steep bands
+        float modEnv = 0.0f, carEnv[2] { 0.0f, 0.0f };
+    };
+    std::array<Band, maxBands> bands;
+    int builtBands = -1;
+    float builtFormant = -99.0f, builtClarity = -1.0f;
+
+    struct Voice { float freq = 0.0f, target = 0.0f, amp = 0.0f, ampTarget = 0.0f; float phase[2] { 0.0f, 0.37f }; };
+    std::array<Voice, maxVoices> voices;
+    Biquad sibHp;
+    Rng rng;
+    MixRamp mix;
+    float carrierAmp = 0.0f;
+
+    void prepare (double s) { sr = s; reset(); }
+    void reset()
+    {
+        for (auto& b : bands) { b.mod1.reset(); b.mod2.reset(); b.car1.reset(); b.car2.reset(); b.modEnv = 0.0f; b.carEnv[0] = b.carEnv[1] = 0.0f; }
+        for (auto& v : voices) { v = Voice{}; }
+        sibHp.reset();
+        builtBands = -1;
+        mix.last = 0.0f;
+        carrierAmp = 0.0f;
+    }
+
+    static float polyBlep (float t, float dt)
+    {
+        if (t < dt) { t /= dt; return t + t - t * t - 1.0f; }
+        if (t > 1.0f - dt) { t = (t - 1.0f) / dt; return t * t + t + t + 1.0f; }
+        return 0.0f;
+    }
+
+    float osc (Voice& v, int ch, float f, int wave)
+    {
+        const float dt = juce::jlimit (0.0f, 0.45f, f / (float) sr);
+        float& ph = v.phase[ch];
+        float y;
+        if (wave == 0)      y = 2.0f * ph - 1.0f - polyBlep (ph, dt);                     // saw
+        else
+        {
+            const float width = wave == 1 ? 0.5f : 0.12f;                                // square, buzz
+            y = (ph < width ? 1.0f : -1.0f) + polyBlep (ph, dt);
+            float t2 = ph - width; if (t2 < 0.0f) t2 += 1.0f;
+            y -= polyBlep (t2, dt);
+        }
+        ph += dt; if (ph >= 1.0f) ph -= 1.0f;
+        return y;
+    }
+
+    void build (int numBands, float formantSt, float clarity)
+    {
+        builtBands = numBands; builtFormant = formantSt; builtClarity = clarity;
+        const float lo = 120.0f, hi = juce::jmin (7500.0f, (float) sr * 0.4f);
+        const float r = std::pow (hi / lo, 1.0f / (float) (numBands - 1));
+        const float q = (1.0f / (std::sqrt (r) - 1.0f / std::sqrt (r))) * (0.7f + clarity * 1.3f);
+        const float shift = std::pow (2.0f, formantSt / 12.0f);
+        for (int i = 0; i < numBands; ++i)
+        {
+            const float f = lo * std::pow (r, (float) i);
+            const float fc = juce::jlimit (40.0f, (float) sr * 0.45f, f * shift);
+            auto& b = bands[(size_t) i];
+            b.mod1.bandpass (sr, f, q);  b.mod2.bandpass (sr, f, q);
+            b.car1.bandpass (sr, fc, q); b.car2.bandpass (sr, fc, q);
+        }
+    }
+
+    void process (juce::dsp::AudioBlock<float>& block, const Controls& c, const Context& ctx)
+    {
+        const int numCh = juce::jmin (2, (int) block.getNumChannels()), n = (int) block.getNumSamples();
+        const int carrier = choiceIndex (c[0], 4);
+        static const int bandCounts[4] = { 8, 12, 16, 24 };
+        const int numBands = bandCounts[choiceIndex (c[4], 4)];
+        const float formant = (float) juce::roundToInt (c[1] * 24.0f - 12.0f);
+        if (numBands != builtBands || formant != builtFormant || std::abs (c[2] - builtClarity) > 0.01f)
+            build (numBands, formant, c[2]);
+
+        const int wave = choiceIndex (c[5], 3);
+        const bool voiceFromSide = choiceIndex (c[14], 2) == 1;   // e.g. Logic's instrument-slot setup
+        const float attack = onePole (sr, mapLog (c[2], 0.008f, 0.0015f));
+        const float release = onePole (sr, mapLog (c[11], 0.01f, 0.4f));
+        const float carFollow = onePole (sr, 0.004f);
+        const float carLevelC = onePole (sr, 0.03f);
+        const float breath = c[9] * c[9];
+        const float sib = c[10];
+        const float width = c[12] * 0.25f;                 // detune in semitones, left vs right
+        const float out = juce::Decibels::decibelsToGain (c[13] * 24.0f - 12.0f);
+        const float glideC = c[8] < 0.01f ? 1.0f : onePole (sr, c[8] * c[8] * 0.5f);
+        const float ampC = onePole (sr, 0.006f), ampRel = onePole (sr, 0.08f);
+        sibHp.highpass (sr, 5000.0f);
+
+        // Which notes the synth or drone plays
+        int notes[maxVoices]; int count = 0;
+        if (carrier == 0 && ctx.notes != nullptr)
+        {
+            for (int i = 0; i < ctx.notes->count; ++i) if (count < maxVoices) notes[count++] = ctx.notes->note[i];
+            std::sort (notes, notes + count);
+        }
+        else if (carrier == 2)
+        {
+            static const int chords[6][4] = { { 0, -1, -1, -1 }, { 0, 12, -1, -1 }, { 0, 7, 12, -1 }, { 0, 4, 7, 12 }, { 0, 3, 7, 12 }, { 0, 5, 7, 12 } };
+            const int root = 24 + juce::roundToInt (c[6] * 72.0f);
+            for (int k : chords[choiceIndex (c[7], 6)]) if (k >= 0) notes[count++] = root + k;
+        }
+        for (int v = 0; v < maxVoices; ++v)
+        {
+            auto& vo = voices[(size_t) v];
+            if (v < count)
+            {
+                vo.target = 440.0f * std::pow (2.0f, ((float) notes[v] - 69.0f) / 12.0f);
+                if (vo.amp < 0.001f || vo.freq <= 0.0f) vo.freq = vo.target;   // a fresh voice starts on its note
+                vo.ampTarget = 1.0f;
+            }
+            else vo.ampTarget = 0.0f;
+        }
+        const float voiceNorm = 1.0f / std::sqrt ((float) juce::jmax (1, count));
+
+        for (int i = 0; i < n; ++i)
+        {
+            // ---- carrier ----
+            float car[2] { 0.0f, 0.0f };
+            if (carrier == 0 || carrier == 2)
+            {
+                for (auto& vo : voices)
+                {
+                    vo.amp += (vo.ampTarget - vo.amp) * (vo.ampTarget > vo.amp ? ampC : ampRel);
+                    if (vo.amp < 0.0005f && vo.ampTarget == 0.0f) continue;
+                    vo.freq += (vo.target - vo.freq) * glideC;
+                    for (int ch = 0; ch < 2; ++ch)
+                    {
+                        const float f = vo.freq * std::pow (2.0f, (ch == 0 ? -width : width) / 12.0f);
+                        car[ch] += osc (vo, ch, f, wave) * vo.amp * voiceNorm;
+                    }
+                }
+            }
+            else if (carrier == 1)
+            {
+                const float* l = ctx.side[0];
+                const float* r = ctx.side[1] != nullptr ? ctx.side[1] : ctx.side[0];
+                car[0] = l != nullptr ? l[i] : 0.0f;
+                car[1] = r != nullptr ? r[i] : 0.0f;
+            }
+            else
+            {
+                car[0] = rng.nextBi(); car[1] = rng.nextBi();
+            }
+            // Breath rides on the carrier: no carrier (no notes, silent side chain) means no breath either
+            carrierAmp += (juce::jmax (std::abs (car[0]), std::abs (car[1])) - carrierAmp) * carLevelC;
+            if (breath > 0.0f && carrier != 3)
+            {
+                const float amt = breath * juce::jmin (1.0f, carrierAmp * 2.0f);
+                car[0] += rng.nextBi() * amt; car[1] += rng.nextBi() * amt;
+            }
+
+            // ---- modulator: your track ----
+            float m = 0.0f;
+            if (voiceFromSide)
+                m = ctx.side[0] != nullptr ? (ctx.side[1] != nullptr ? 0.5f * (ctx.side[0][i] + ctx.side[1][i]) : ctx.side[0][i]) : 0.0f;
+            else
+            {
+                for (int ch = 0; ch < numCh; ++ch) m += block.getSample (ch, i);
+                m /= (float) numCh;
+            }
+
+            float wet[2] { 0.0f, 0.0f };
+            for (int b = 0; b < numBands; ++b)
+            {
+                auto& bd = bands[(size_t) b];
+                const float mb = std::abs (bd.mod2.process (bd.mod1.process (m, 0), 0));
+                bd.modEnv += (mb - bd.modEnv) * (mb > bd.modEnv ? attack : release);
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    const float cb = bd.car2.process (bd.car1.process (car[ch], ch), ch);
+                    bd.carEnv[ch] += (std::abs (cb) - bd.carEnv[ch]) * carFollow;
+                    // The band takes your track's loudness, whatever the carrier's level
+                    const float g = juce::jmin (12.0f, bd.modEnv / (bd.carEnv[ch] + 0.0005f));
+                    wet[ch] += cb * g;
+                }
+            }
+            const float s = sibHp.process (m, 0) * sib * 1.5f;
+            const float mx = mix.at (c[3], i, n);
+            for (int ch = 0; ch < numCh; ++ch)
+            {
+                const float y = (wet[numCh == 1 ? 0 : ch] * 1.4f + s) * out;   // clean: the safety limiter catches any overs
+                const float x = block.getSample (ch, i);
+                block.setSample (ch, i, x + (y - x) * mx);
             }
         }
         mix.last = c[3];

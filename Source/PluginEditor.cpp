@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
 #include "Gems.h"
+#include "Help.h"
 
 using namespace loadout;
 
@@ -631,33 +632,6 @@ void EquipPanel::paint (juce::Graphics& g)
                     juce::Justification::centred);
     }
 
-    // Mirror copies: a ghost of the copied stone sits in its target slot
-    for (int pr = 0; pr < numPairs; ++pr)
-    {
-        if (! proc.isLinked (pr)) continue;
-        const int ta = proc.getSlotType (pr * 2), tb = proc.getSlotType (pr * 2 + 1);
-        const int mod = ta == Mirror ? pr * 2 : tb == Mirror ? pr * 2 + 1 : -1;
-        if (mod < 0 || ! isEffect (proc.getSlotType (partnerOf (mod)))) continue;
-        const int dst = (int) proc.apvts.getRawParameterValue (LoadoutProcessor::modId (pr, "mirror_target"))->load();
-        if (pairOf (dst) == pr) continue;
-        const auto c = slotCentre (dst);
-        g.setColour (theme->recess);
-        g.fillEllipse (c.x - r * 1.02f, c.y - r * 1.02f, r * 2.04f, r * 2.04f);
-        {
-            juce::Graphics::ScopedSaveState save (g);
-            g.setOpacity (0.55f);
-            juce::Image ghost (juce::Image::ARGB, (int) (r * 4.0f), (int) (r * 4.0f), true);
-            {
-                juce::Graphics gg (ghost);
-                drawGem (gg, { r * 2.0f, r * 2.0f }, r * 0.9f, proc.getSlotType (partnerOf (mod)), phase);
-            }
-            g.drawImageAt (ghost, (int) (c.x - r * 2.0f), (int) (c.y - r * 2.0f));
-        }
-        g.setFont (Fonts::title (9.0f));
-        g.setColour (coreColour (Mirror));
-        g.drawText ("COPY", juce::Rectangle<float> (c.x - 30.0f, c.y + r * 1.28f + 20.0f, 60.0f, 11.0f), juce::Justification::centred);
-    }
-
     // Cursor: over the single slot, or over the middle of a linked pair
     const float bob = 3.0f * std::sin (phase * 4.0f);
     if (selLinked)
@@ -741,12 +715,14 @@ void EquipPanel::mouseMove (const juce::MouseEvent& e)
 
     const int s = slotAt (e.position);
     if (s >= 0 && proc.getSlotType (s) != None)
-        onHoverText (coreInfo (proc.getSlotType (s)).description);
+        onHoverText ("Click to see " + juce::String (coreInfo (proc.getSlotType (s)).name)
+                     + "'s controls. Drag it to another slot to move it, or double-click to remove it.");
+    else if (s >= 0)
+        onHoverText ("Empty slot. Drag a stone here from your inventory.");
     else if (chain >= 0)
         onHoverText (proc.isLinked (chain)
-                        ? "These slots are linked into a fusion. Click the chain to unlink them."
-                        : "Click the chain to link slots " + juce::String (chain * 2 + 1) + " and " + juce::String (chain * 2 + 2)
-                              + " into a fusion. Linked cores feed, fold into and push against each other.");
+                        ? "Slots " + juce::String (chain * 2 + 1) + " and " + juce::String (chain * 2 + 2) + " are linked. Click the chain to unlink them."
+                        : "Click the chain to link slots " + juce::String (chain * 2 + 1) + " and " + juce::String (chain * 2 + 2) + " so the two stones work together.");
     else
         onHoverText ({});
 }
@@ -781,11 +757,61 @@ void EquipPanel::itemDropped (const SourceDetails& d)
 
     const auto desc = d.description.toString();
     if (desc.startsWith ("core:"))
-        proc.setSlotType (target, desc.fromFirstOccurrenceOf (":", false, false).getIntValue());
+    {
+        const int type = desc.fromFirstOccurrenceOf (":", false, false).getIntValue();
+        const int current = proc.getSlotType (target);
+        if (current != None && current != type && onReplaceRequest)
+        {
+            onReplaceRequest (target, type);   // ask first: the slot's settings would be lost
+            return;
+        }
+        proc.setSlotType (target, type);
+    }
     else if (desc.startsWith ("slot:"))
         proc.swapSlots (desc.fromFirstOccurrenceOf (":", false, false).getIntValue(), target);
 
     if (onSelect) onSelect (target);
+}
+
+//==============================================================================
+ConfirmOverlay::ConfirmOverlay()
+{
+    for (auto* b : { &yes, &no })
+    {
+        b->getProperties().set ("choice", true);
+        b->setClickingTogglesState (false);
+        addAndMakeVisible (*b);
+    }
+    no.setButtonText ("KEEP");
+    no.onClick = [this] { setVisible (false); };
+    yes.onClick = [this] { setVisible (false); if (yesAction) yesAction(); };
+}
+
+void ConfirmOverlay::ask (const juce::String& m, const juce::String& yesText, std::function<void()> onYes)
+{
+    message = m;
+    yes.setButtonText (yesText);
+    yesAction = std::move (onYes);
+    setVisible (true);
+    toFront (true);
+    repaint();
+}
+
+void ConfirmOverlay::resized()
+{
+    box = getLocalBounds().toFloat().withSizeKeepingCentre (440.0f, 170.0f);
+    auto buttons = box.reduced (40.0f, 26.0f).removeFromBottom (32.0f);
+    yes.setBounds (buttons.removeFromLeft (buttons.getWidth() * 0.5f).reduced (10.0f, 0.0f).toNearestInt());
+    no.setBounds (buttons.reduced (10.0f, 0.0f).toNearestInt());
+}
+
+void ConfirmOverlay::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colours::black.withAlpha (0.55f));   // dims the plug-in and catches stray clicks
+    drawWindow (g, box, *theme);
+    g.setFont (Fonts::body (24.0f));
+    g.setColour (text);
+    g.drawFittedText (message, box.reduced (26.0f, 22.0f).withTrimmedBottom (44.0f).toNearestInt(), juce::Justification::centred, 3);
 }
 
 //==============================================================================
@@ -959,6 +985,7 @@ ControlCell::ControlCell()
 
 void ControlCell::configure (const ControlDef* def, juce::Colour accent, bool isLarge)
 {
+    toggle.onClick = nullptr;   // a previous use (Morph's Save buttons) may have set one
     large = isLarge;
     isToggle = def != nullptr && def->kind == ControlDef::Toggle;
     pattern = def != nullptr && def->kind == ControlDef::Pattern;
@@ -979,6 +1006,13 @@ void ControlCell::configure (const ControlDef* def, juce::Colour accent, bool is
         knob.sendLookAndFeelChange();
     }
     knob.setEnabled (def != nullptr);
+    if (def == nullptr)
+    {
+        // Placeholder for an empty slot: no number, just a dash
+        knob.textFromValueFunction = [] (double) { return juce::String ("-"); };
+        knob.setValue (0.0, juce::dontSendNotification);
+        knob.updateText();
+    }
     resized();
 }
 
@@ -1041,18 +1075,22 @@ LoadoutView::LoadoutView (LoadoutProcessor& p)
         showDescription (hovering ? t : selectionText());
     };
 
-    inventory.list.onPick = [this] (int t)
-    {
-        int target = selectedSlot;
-        if (proc.isLinked (pairOf (target)) && proc.getSlotType (target) != None && proc.getSlotType (partnerOf (target)) == None)
-            target = partnerOf (target);
-        proc.setSlotType (target, t);
-        refreshDetail (true);
-    };
+    // Stones are equipped by drag and drop only. Hovering one just says how.
     inventory.list.onHover = [this] (int t)
     {
         hovering = t > 0;
-        showDescription (t > 0 ? juce::String (coreInfo (t).description) : selectionText());
+        showDescription (t > 0 ? "Drag " + juce::String (coreInfo (t).name) + " onto a slot to use it." : selectionText());
+    };
+
+    // Dropping a stone onto a filled slot asks before replacing it
+    addChildComponent (confirm);
+    equip.onReplaceRequest = [this] (int slot, int type)
+    {
+        const auto oldName = juce::String (coreInfo (proc.getSlotType (slot)).name);
+        const auto newName = juce::String (coreInfo (type).name);
+        confirm.ask ("Replace " + oldName + " in slot " + juce::String (slot + 1) + " with " + newName + "?\n"
+                     + oldName + "'s settings will be lost.", "REPLACE",
+                     [this, slot, type] { proc.setSlotType (slot, type); selectSlot (slot); });
     };
 
     // Control banks
@@ -1211,10 +1249,72 @@ LoadoutView::LoadoutView (LoadoutProcessor& p)
     };
     addAndMakeVisible (sizeButton);
 
+    qualityButton.getProperties().set ("choice", true);
+    qualityButton.setClickingTogglesState (false);
+    qualityButton.onClick = [this]
+    {
+        proc.setQuality ((proc.getQuality() + 1) % 3);   // Eco -> 2x -> 4x
+        updateQualityText();
+        showDescription (proc.getQuality() == 0 ? "Quality: Eco. Lightest on your computer. Heavy distortion can sound a little harsher."
+                       : proc.getQuality() == 1 ? "Quality: 2x. Ember, Shroud, Spark and Lens run at twice the sample rate for cleaner distortion."
+                                                : "Quality: 4x. The cleanest distortion. Uses more of your computer's power.");
+    };
+    updateQualityText();
+    addAndMakeVisible (qualityButton);
+
     outputLabel.setText ("OUT", juce::dontSendNotification);
     outputLabel.setFont (Fonts::body (22.0f));
     outputLabel.setJustificationType (juce::Justification::centredRight);
     addAndMakeVisible (outputLabel);
+
+    // ---- Hover help (plain instructions in the bottom bar) ----
+    setHelp (qualityButton, "Quality: how cleanly Ember, Shroud, Spark and Lens distort. Click to switch between Eco, 2x and 4x.");
+    setHelp (sizeButton, "Window size: click to switch between 100%, 125% and 150%. You can also drag the bottom-right corner.");
+    setHelp (panicButton, "Panic: instantly clears all echoes, tails and feedback.");
+    setHelp (outputKnob, "Out: the overall output level.");
+    setHelp (lookSwitch, "Look: switch between the Modern and Classic colours.");
+    for (auto& t : tabs) setHelp (t, "Tabs: switch between this panel's pages.");
+    for (int k = 0; k < numKnobs; ++k) setHelp (fusionKnobs[(size_t) k], help::fusionKnob (k));
+    for (int i = 0; i < numControls; ++i) { cellsA[(size_t) i].addMouseListener (this, true); cellsB[(size_t) i].addMouseListener (this, true); }
+
+    setHelp (fluxTarget, "Target: the control on the linked stone that Flux moves.");
+    setHelp (fluxShape, "Shape: the shape of the movement. Choose Steps to draw your own.");
+    setHelp (fluxMode, "Mode: LFO moves on its own. Follower moves with how loud you play.");
+    setHelp (fluxLearn, "Touch: press it, then move any control on the linked stone to make Flux drive that control.");
+    setHelp (fluxSync, "Sync: locks the speed to your project's tempo.");
+    setHelp (fluxRetrig, "Retrig: restarts the movement on each hit.");
+    setHelp (fluxRate, "Rate: how fast Flux moves.");
+    setHelp (fluxDiv, "Division: the length of one cycle when Sync is on.");
+    setHelp (fluxDepth, "Depth: how far Flux moves the control. Below zero moves it the other way.");
+    setHelp (fluxTarget2, "Target 2: a second control for Flux to move.");
+    setHelp (fluxDepth2, "Depth 2: how far Flux moves the second control.");
+    setHelp (fluxSmooth, "Smooth: rounds off the movement, from sharp to gliding.");
+    setHelp (fluxSteps, "Steps: drag up and down to draw the 16 steps. Used when Shape is set to Steps.");
+
+    const char* powerHelp[] = {
+        "Split: the linked stone only affects the lows, or only the highs.",
+        "Spread: the effect lands a moment later on the right, for width.",
+        "Invert: the effect backs off while you play and returns in the gaps.",
+        "Gate: the effect only acts on hits, or only on the tails.",
+        "Echo: adds a delayed copy of the effect.",
+        "Amplify: pushes the linked stone further than its controls normally go.",
+        "Mid/Side: keeps the effect in the centre only, or at the sides only.",
+        "Wet Solo: hear only the effect, without your original sound." };
+    const char* powerKnobHelp[] = {
+        "Crossover: where the lows and highs are split.",
+        "Width: how far apart left and right are.",
+        "Sensitivity: how strongly your playing pushes the effect back.",
+        "Threshold: how loud a sound must be to count.",
+        "Time: the gap before the copy.",
+        "Amount: how far the stone is pushed.", "", "" };
+    for (int i = 0; i < numPowers; ++i)
+    {
+        setHelp (auraOn[(size_t) i], powerHelp[i]);
+        if (*powerKnobHelp[i]) setHelp (auraKnobs[(size_t) i], powerKnobHelp[i]);
+    }
+    setHelp (auraBand, "Lows / Highs: which part the stone affects. Click to switch.");
+    setHelp (auraGateMode, "Hits / Tails: where the effect acts. Click to switch.");
+    setHelp (auraMsMode, "Mid / Side: where the effect is kept. Click to switch.");
 
     setSize (baseW, baseH);
     applyLook (proc.apvts.state.getProperty ("look", "modern").toString() == "classic");
@@ -1233,7 +1333,7 @@ LoadoutView::~LoadoutView()
 void LoadoutView::applyLook (bool classic)
 {
     theme = classic ? &classicTheme() : &modernTheme();
-    lnf.theme = equip.theme = inventory.theme = inventory.list.theme = lookSwitch.theme = fluxSteps.theme = theme;
+    lnf.theme = equip.theme = inventory.theme = inventory.list.theme = lookSwitch.theme = fluxSteps.theme = confirm.theme = theme;
     for (auto* cells : { &cellsA, &cellsB }) for (auto& c : *cells) c.steps.theme = theme;
     lnf.applyTheme();
     lookSwitch.classic = classic;
@@ -1265,38 +1365,34 @@ int LoadoutView::mainCount (int type) const
 
 juce::String LoadoutView::selectionText() const
 {
+    const int type = proc.getSlotType (selectedSlot);
+    const auto name = juce::String (coreInfo (type).name);
     const auto fxName = juce::String (coreInfo (proc.getSlotType (fxSlot)).name);
+    const int pair = pairOf (selectedSlot);
+    const auto slots = juce::String (pair * 2 + 1) + " and " + juce::String (pair * 2 + 2);
+
     switch (view)
     {
         case View::Fusion:
-        {
-            const int a = pairOf (selectedSlot) * 2;
-            return fusionInfo (proc.getSlotType (a), proc.getSlotType (a + 1)).text;
-        }
+            return "Slots " + slots + " are linked. The Fusion controls set how the two stones work together. Hover over any control to see what it does.";
         case View::Flux:
-            return proc.getSlotType (fxSlot) == None
-                ? juce::String ("Flux is ready. Equip a core in the other slot and Flux will drive its controls.")
-                : "Flux drives " + fxName + ". Pick a control (or press Touch and move one), a shape and a speed.";
         case View::Aura:
-            return proc.getSlotType (fxSlot) == None
-                ? juce::String ("Aura is ready. Equip a core in the other slot and Aura will shape how it works.")
-                : "Aura shapes how " + fxName + " touches the sound. Switch on any of its powers.";
         case View::Generic:
         {
-            const int mt = proc.getSlotType (modSlot);
-            if (proc.getSlotType (fxSlot) == None) return juce::String (coreInfo (mt).name) + " is ready. Equip a core in the other slot.";
-            if (mt == Fate)  return "Fate rolls new settings for " + fxName + " on the beat, the bar, the hit, or when you press Roll. Amount sets how far it strays.";
-            if (mt == Heart) return "Heart lets your MIDI notes play " + fxName + ". In Logic, choose a MIDI source in the plug-in header. Gate makes it sound only while a key is held.";
-            return "Mirror copies " + fxName + " and its live settings onto another slot. Shift nudges the copy's first control; Level sets how loud it is.";
+            const auto modName = juce::String (coreInfo (proc.getSlotType (modSlot)).name);
+            if (proc.getSlotType (fxSlot) == None)
+                return modName + " changes the stone it is linked to. Drag a stone into the other slot.";
+            return modName + " is changing " + fxName + ". Hover over any control to see what it does.";
         }
         case View::Idle:
-            if (proc.isLinked (pairOf (selectedSlot)))
-                return fusionInfo (Flux, Aura).text;
-            return juce::String (coreInfo (proc.getSlotType (selectedSlot)).description)
-                 + " Link this slot to a core to put it to work.";
+            if (proc.isLinked (pair))
+                return "Two modifiers can't work on each other. Put an effect stone in one of these slots.";
+            return name + " changes the stone it is linked to. Click the chain to link it with slot " + juce::String (partnerOf (selectedSlot) + 1) + ".";
         case View::Single:
         default:
-            return coreInfo (proc.getSlotType (selectedSlot)).description;
+            if (type == None)
+                return "Drag a stone from your inventory onto a slot to start.";
+            return name + " is in slot " + juce::String (selectedSlot + 1) + ". Hover over a control to see what it does.";
     }
 }
 
@@ -1316,6 +1412,7 @@ void LoadoutView::setupCells (std::array<ControlCell, numControls>& cells, int s
         auto& c = cells[(size_t) i];
         if (i < count)
         {
+            c.getProperties().set ("help", help::control (type, bank[(size_t) i].name));
             c.configure (&bank[(size_t) i], coreColour (type), large);
             c.attach (proc.apvts, LoadoutProcessor::knobId (slot, i));
             c.setVisible (true);
@@ -1406,7 +1503,7 @@ void LoadoutView::refreshDetail (bool force)
             break;
         case View::Fusion: tabNames = { "FUSION", juce::String (coreInfo (ta).name).toUpperCase(), juce::String (coreInfo (tb).name).toUpperCase() }; break;
         case View::Flux:   tabNames = { "FLUX",   juce::String (coreInfo (proc.getSlotType (fx)).name).toUpperCase() }; break;
-        case View::Aura:   tabNames = { "AURA",   juce::String (coreInfo (proc.getSlotType (fx)).name).toUpperCase() }; break;
+        case View::Aura:   tabNames = { "CHARM",   juce::String (coreInfo (proc.getSlotType (fx)).name).toUpperCase() }; break;
         case View::Generic: tabNames = { juce::String (coreInfo (proc.getSlotType (mod)).name).toUpperCase(),
                                          juce::String (coreInfo (proc.getSlotType (fx)).name).toUpperCase() }; break;
         case View::Idle:   break;
@@ -1518,8 +1615,51 @@ void LoadoutView::refreshDetail (bool force)
                 auto& c = cellsB[(size_t) i];
                 if (i < (int) params.size())
                 {
-                    c.configure (&params[(size_t) i].def, coreColour (proc.getSlotType (mod)), true);
-                    c.attach (proc.apvts, LoadoutProcessor::modId (pair, params[(size_t) i].id));
+                    const int modType = proc.getSlotType (mod);
+                    const juce::String pid (params[(size_t) i].id);
+                    const ControlDef* def = &params[(size_t) i].def;
+
+                    // Sense: show the linked stone's own control names in its target menus
+                    if (pid == "sense_target" || pid == "sense_target2")
+                    {
+                        auto& d = senseDefs[pid == "sense_target" ? 0 : 1];
+                        d = *def;
+                        const auto& fxBank = coreControls (proc.getSlotType (fx));
+                        juce::StringArray names;
+                        if (pid == "sense_target2") names.add ("Off");
+                        for (int j = 0; j < numControls; ++j) names.add (j < (int) fxBank.size() ? juce::String (fxBank[(size_t) j].name) : "-");
+                        if (pid == "sense_target") names.add ("All main");
+                        d.options = names;
+                        def = &d;
+                    }
+
+                    c.getProperties().set ("help", help::control (modType, def->name));
+                    c.configure (def, coreColour (modType), params.size() <= 5);   // compact cells when there are two rows
+                    if (pid.contains ("_save"))
+                    {
+                        // Morph's Save A / Save B: buttons that store the linked stone's current settings
+                        const int which = pid.endsWith ("A") ? 0 : 1;
+                        c.detach();
+                        c.toggle.setToggleState (proc.morphHas (pair, which), juce::dontSendNotification);
+                        c.toggle.onClick = [this, &c, pair, which]
+                        {
+                            proc.morphSave (pair, which);
+                            c.toggle.setToggleState (true, juce::dontSendNotification);
+                            showDescription (juce::String ("Saved the current settings as ") + (which == 0 ? "A." : "B.")
+                                             + " Turn Morph to move between A and B.");
+                        };
+                    }
+                    else
+                    {
+                        c.attach (proc.apvts, LoadoutProcessor::modId (pair, params[(size_t) i].id));
+                        if (pid == "sense_target" || pid == "sense_target2")
+                        {
+                            // Show the linked stone's own names rather than "Control 1"
+                            const auto names = def->options;
+                            c.knob.textFromValueFunction = [names] (double v) { return names[juce::jlimit (0, names.size() - 1, juce::roundToInt (v))]; };
+                            c.knob.updateText();
+                        }
+                    }
                     c.setVisible (true);
                 }
             }
@@ -1643,7 +1783,19 @@ void LoadoutView::layoutDetail()
     if (view == View::Generic)
     {
         const int count = (int) modifierParams (proc.getSlotType (modSlot)).size();
-        layoutRow (cellsB, count, area.withTrimmedTop (10.0f).reduced (10.0f, 0.0f), 120.0f);
+        auto a = area.withTrimmedTop (10.0f).reduced (10.0f, 0.0f);
+        if (count <= 5) { layoutRow (cellsB, count, a, 120.0f); return; }
+        // Two rows
+        const int top = (count + 1) / 2;
+        auto upper = a.removeFromTop (a.getHeight() * 0.5f);
+        const float w = a.getWidth() / (float) top;
+        for (int i = 0; i < count; ++i)
+        {
+            auto& r = i < top ? upper : a;
+            const int col = i < top ? i : i - top;
+            auto cell = juce::Rectangle<float> (r.getX() + w * (float) col, r.getY(), w, r.getHeight()).reduced (2.0f, 0.0f);
+            cellsB[(size_t) i].setBounds (cell.withSizeKeepingCentre (cell.getWidth(), juce::jmin (cell.getHeight(), 128.0f)).toNearestInt());
+        }
         return;
     }
 
@@ -1713,6 +1865,35 @@ void LoadoutView::layoutDetail()
         if (i == 3) auraGateMode.setBounds (pill);
         if (i == 6) auraMsMode.setBounds (auraCols[6].withSizeKeepingCentre (auraCols[6].getWidth() * 0.6f, 26.0f).toNearestInt());
     }
+}
+
+void LoadoutView::setHelp (juce::Component& c, const juce::String& t)
+{
+    c.getProperties().set ("help", t);
+    c.addMouseListener (this, true);
+}
+
+void LoadoutView::mouseEnter (const juce::MouseEvent& e)
+{
+    // Find the nearest component (or parent) that carries help text
+    for (auto* c = e.eventComponent; c != nullptr && c != this; c = c->getParentComponent())
+        if (c->getProperties().contains ("help"))
+        {
+            const auto t = c->getProperties()["help"].toString();
+            if (t.isNotEmpty()) { hovering = true; showDescription (t); }
+            return;
+        }
+}
+
+void LoadoutView::mouseExit (const juce::MouseEvent& e)
+{
+    for (auto* c = e.eventComponent; c != nullptr && c != this; c = c->getParentComponent())
+        if (c->getProperties().contains ("help"))
+        {
+            hovering = false;
+            showDescription (selectionText());
+            return;
+        }
 }
 
 void LoadoutView::showDescription (const juce::String& t)
@@ -1855,7 +2036,7 @@ void LoadoutView::paint (juce::Graphics& g)
         g.drawImage (sig, juce::Rectangle<float> (divX + 12.0f, cy - h * 0.5f, w, h), juce::RectanglePlacement::centred, true);
     }
 
-    const juce::String tab = view == View::Fusion ? "FUSION" : view == View::Flux ? "FLUX" : view == View::Aura ? "AURA"
+    const juce::String tab = view == View::Fusion ? "FUSION" : view == View::Flux ? "FLUX" : view == View::Aura ? "CHARM"
                            : view == View::Generic ? juce::String (coreInfo (proc.getSlotType (modSlot)).name).toUpperCase() : "CORE";
     drawWindow (g, detailArea, *theme, tab);
     const auto head = detailArea.reduced (22.0f, 14.0f).withTrimmedTop (10.0f).removeFromTop (40.0f);
@@ -1883,7 +2064,7 @@ void LoadoutView::paint (juce::Graphics& g)
         drawGem (g, { head.getX() + 40.0f, head.getCentreY() }, 13.0f, second, phase + 1.0f);
 
         juce::String title;
-        if (view == View::Fusion) title = juce::String (fusionInfo (ta, tb).name).toUpperCase();
+        if (view == View::Fusion) title = pairTitle (ta, tb).toUpperCase();
         else title = juce::String (coreInfo (first).name).toUpperCase() + "  >  "
                    + (second == None ? juce::String ("EMPTY") : juce::String (coreInfo (second).name).toUpperCase());
 
@@ -1962,6 +2143,7 @@ void LoadoutView::resized()
 
     equip.setBounds (equipArea.toNearestInt());
     inventory.setBounds (inventoryArea.toNearestInt());
+    confirm.setBounds (getLocalBounds());
 
     auto bar = titleArea.toNearestInt().reduced (14, 6);
     lookSwitch.setBounds (bar.removeFromRight (170));
@@ -1972,8 +2154,16 @@ void LoadoutView::resized()
     panicButton.setBounds (bar.removeFromRight (84).reduced (0, 8));
     bar.removeFromRight (10);
     sizeButton.setBounds (bar.removeFromRight (72).reduced (0, 8));
+    bar.removeFromRight (10);
+    qualityButton.setBounds (bar.removeFromRight (72).reduced (0, 8));
 
     layoutDetail();
+}
+
+void LoadoutView::updateQualityText()
+{
+    static const char* names[] = { "ECO", "HQ 2X", "HQ 4X" };
+    qualityButton.setButtonText (names[proc.getQuality()]);
 }
 
 //==============================================================================

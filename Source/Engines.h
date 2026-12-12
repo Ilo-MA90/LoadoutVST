@@ -7,11 +7,22 @@
 // prepared, so it is safe on the audio thread.
 namespace loadout::engine
 {
+// Notes currently held on the MIDI input (oldest first)
+struct NoteList
+{
+    static constexpr int maxNotes = 16;
+    int count = 0;
+    int note[maxNotes] {};
+    float velocity[maxNotes] {};
+};
+
 struct Context
 {
     double sr = 44100.0;
     double bpm = 120.0;
     bool fastGlide = false;   // Flux is driving this core: let time-like controls move quickly
+    const float* side[2] { nullptr, nullptr };   // side chain audio for this piece (null when there is none)
+    const NoteList* notes = nullptr;
 };
 
 constexpr float twoPi = juce::MathConstants<float>::twoPi;
@@ -51,6 +62,20 @@ struct Biquad
     void highpass (double sr, float f, float q = 0.7071f) { float cs, al; prep (sr, f, q, cs, al); set ((1 + cs) / 2, -(1 + cs), (1 + cs) / 2, 1 + al, -2 * cs, 1 - al); }
     void bandpass (double sr, float f, float q)           { float cs, al; prep (sr, f, q, cs, al); set (al, 0, -al, 1 + al, -2 * cs, 1 - al); }
     void notch (double sr, float f, float q)              { float cs, al; prep (sr, f, q, cs, al); set (1, -2 * cs, 1, 1 + al, -2 * cs, 1 - al); }
+    void lowShelf (double sr, float f, float db, float q = 0.7071f)
+    {
+        float cs, al; prep (sr, f, q, cs, al);
+        const float A = std::pow (10.0f, db / 40.0f), sA = 2.0f * std::sqrt (A) * al;
+        set (A * ((A + 1) - (A - 1) * cs + sA), 2 * A * ((A - 1) - (A + 1) * cs), A * ((A + 1) - (A - 1) * cs - sA),
+             (A + 1) + (A - 1) * cs + sA, -2 * ((A - 1) + (A + 1) * cs), (A + 1) + (A - 1) * cs - sA);
+    }
+    void highShelf (double sr, float f, float db, float q = 0.7071f)
+    {
+        float cs, al; prep (sr, f, q, cs, al);
+        const float A = std::pow (10.0f, db / 40.0f), sA = 2.0f * std::sqrt (A) * al;
+        set (A * ((A + 1) + (A - 1) * cs + sA), -2 * A * ((A - 1) + (A + 1) * cs), A * ((A + 1) + (A - 1) * cs - sA),
+             (A + 1) - (A - 1) * cs + sA, 2 * ((A - 1) - (A + 1) * cs), (A + 1) - (A - 1) * cs - sA);
+    }
     void peak (double sr, float f, float q, float db)
     {
         float cs, al; prep (sr, f, q, cs, al);
@@ -113,6 +138,7 @@ struct EmberEngine
     int driftCount = 0, dropHold = 0;
     float dropEnv = 1.0f, dropTarget = 1.0f, env = 0.0f, lastMix = 0.0f;
     float hiss[2] {};
+    double satPrevU[2] {}, satPrevF[2] {};   // tape saturation, smoothed between samples (ADAA)
     Rng rng;
 
     void prepare (double sampleRate)
@@ -124,6 +150,7 @@ struct EmberEngine
 
     void reset()
     {
+        satPrevU[0] = satPrevU[1] = satPrevF[0] = satPrevF[1] = 0.0;
         line.clear(); wpos = 0;
         bump.reset(); tone.reset();
         wowPh = flutPh = flutPh2 = 0.0;
@@ -207,7 +234,14 @@ struct EmberEngine
             for (int ch = 0; ch < numCh; ++ch)
             {
                 const float x = block.getSample (ch, i);
-                const float sat = (std::tanh (x * drive + bias) - biasOffset) * makeup;
+                // tanh averaged across each step (antiderivative anti-aliasing): smoother, less fizz
+                const double u = (double) (x * drive + bias);
+                const double a = std::abs (u);
+                const double F = a + std::log1p (std::exp (-2.0 * a)) - 0.69314718055994531;   // log cosh
+                const double du = u - satPrevU[ch];
+                const double t = std::abs (du) > 1e-5 ? (F - satPrevF[ch]) / du : std::tanh (0.5 * (u + satPrevU[ch]));
+                satPrevU[ch] = u; satPrevF[ch] = F;
+                const float sat = ((float) t - biasOffset) * makeup;
 
                 auto* buf = line.getWritePointer (ch);
                 buf[wpos] = sat;
@@ -237,6 +271,14 @@ struct ChronoEngine
     juce::AudioBuffer<float> buf;
     int wpos = 0;
     float dL = 0.0f, dR = 0.0f, writeFade = 0.0f, lastMix = 0.0f;
+    // Clean and Diffuse change delay time by crossfading to a new tap (no chirp)
+    float oldL = 0.0f, oldR = 0.0f, tapFade = 1.0f;
+    float velL = 0.0f, velR = 0.0f;   // tape slide speed, eased so the pitch bend starts and stops smoothly
+    float colNow = -1.0f;              // Colour glides: its filters sit inside the echo loop
+    // Switches that change what is written into the echo memory fade instead of jumping
+    float pingAmt = -1.0f, revAmt = -1.0f;
+    int modeNow = -1, modePrev = 0;
+    float modeFade = 1.0f;
     Biquad colLP, colHP;
     std::array<std::array<Allpass, 3>, 2> diff;
     double wowPh = 0.0, flutPh = 0.0;
@@ -257,10 +299,26 @@ struct ChronoEngine
     {
         buf.clear(); wpos = 0;
         dL = dR = 0.0f; writeFade = 0.0f; lastMix = 0.0f;
+        oldL = oldR = 0.0f; tapFade = 1.0f; velL = velR = 0.0f; colNow = -1.0f;
+        pingAmt = revAmt = -1.0f; modeNow = -1; modePrev = 0; modeFade = 1.0f;
         colLP.reset(); colHP.reset();
         for (auto& ch : diff) for (auto& a : ch) a.reset();
         wowPh = flutPh = 0.0;
         revPos = 0.0f;
+    }
+
+    // The feedback colour for one mode
+    float shapeFeedback (int mode, float x, int ch)
+    {
+        if (mode == 1) return std::tanh (x * 1.1f) / 1.1f;
+        if (mode == 2)
+        {
+            for (auto& a : diff[(size_t) ch]) x = a.process (x, 0.6f);
+            return std::tanh (x);
+        }
+        // Clean: transparent, with a soft ceiling so infinite hold can't grow
+        if (std::abs (x) > 0.9f) x = std::copysign (0.9f + 0.1f * std::tanh ((std::abs (x) - 0.9f) * 10.0f), x);
+        return x;
     }
 
     void process (juce::dsp::AudioBlock<float>& block, const Controls& c, const Context& ctx)
@@ -278,82 +336,106 @@ struct ChronoEngine
         if (sync)
             seconds = chronoDivisions()[(size_t) choiceIndex (c[6], (int) chronoDivisions().size())].beats * 60.0 / juce::jmax (20.0, ctx.bpm);
 
-        const float maxD = reverse ? (float) len * 0.45f : (float) len - 8.0f;
+        const float maxD = (float) len - 8.0f;
         const float targetL = juce::jlimit (4.0f, maxD, (float) (seconds * sr));
         const float targetR = juce::jlimit (4.0f, maxD, targetL * (1.0f + c[10] * 0.15f));
-        if (dL <= 0.0f) { dL = targetL; dR = targetR; }
+        if (dL <= 0.0f) { dL = oldL = targetL; dR = oldR = targetR; }
+        if (modeNow < 0) { modeNow = modePrev = mode; }
+        if (mode != modeNow && modeFade >= 1.0f) { modePrev = modeNow; modeNow = mode; modeFade = 0.0f; }
+        if (pingAmt < 0.0f) pingAmt = ping ? 1.0f : 0.0f;
+        if (revAmt < 0.0f) revAmt = reverse ? 1.0f : 0.0f;
 
-        const float glide = ctx.fastGlide ? 0.05f : (mode == 0 ? 0.004f : mode == 1 ? 0.0008f : 0.0015f);
+        // Tape slides to a new time (the pitch bends, like a real tape echo, at most an octave);
+        // Clean and Diffuse crossfade to it; Flux (fast) follows closely.
+        const bool tapeSlide = modeNow == 1 || ctx.fastGlide;
+        const float glide = ctx.fastGlide ? 0.05f : 0.0008f;
+        const float maxSlew = ctx.fastGlide ? 8.0f : 1.0f;
+        const float tapStep = 1.0f / (0.03f * (float) sr);
+        const float switchStep = 1.0f / (0.02f * (float) sr);
         const float fb = c[1] >= 0.99f ? 1.0f : c[1] * 0.98f;
 
         // Echo colour: below the middle darkens each repeat, above thins it
-        const float col = c[2];
+        if (colNow < 0.0f) colNow = c[2];
+        colNow += (c[2] - colNow) * (1.0f - std::exp (-(float) n / (0.04f * (float) sr)));
+        const float col = colNow;
         colLP.lowpass (sr, col < 0.5f ? mapLog (col * 2.0f, 700.0f, 20000.0f) : 20000.0f);
         colHP.highpass (sr, col > 0.5f ? mapLog ((col - 0.5f) * 2.0f, 20.0f, 2500.0f) : 20.0f);
 
-        const float warbleMs = c[9] * (mode == 1 ? 3.0f : 1.5f);
+        const float warbleMs = c[9] * (modeNow == 1 ? 3.0f : 1.5f);
         const float mix = c[3];
         const float fadeStep = 1.0f / (0.01f * (float) sr);
 
         for (int i = 0; i < n; ++i)
         {
-            dL += (targetL - dL) * glide;
-            dR += (targetR - dR) * glide;
+            if (tapeSlide)
+            {
+                const float ease = ctx.fastGlide ? 0.2f : 0.003f;
+                velL += (juce::jlimit (-maxSlew, maxSlew, (targetL - dL) * glide) - velL) * ease;
+                velR += (juce::jlimit (-maxSlew, maxSlew, (targetR - dR) * glide) - velR) * ease;
+                dL += velL; dR += velR;
+                oldL = dL; oldR = dR; tapFade = 1.0f;
+            }
+            else
+            {
+                if (tapFade >= 1.0f && (std::abs (targetL - dL) > 0.5f || std::abs (targetR - dR) > 0.5f))
+                {
+                    oldL = dL; oldR = dR; dL = targetL; dR = targetR; tapFade = 0.0f;
+                }
+                tapFade = juce::jmin (1.0f, tapFade + tapStep);
+            }
+            pingAmt += juce::jlimit (-switchStep, switchStep, (ping ? 1.0f : 0.0f) - pingAmt);
+            revAmt  += juce::jlimit (-switchStep, switchStep, (reverse ? 1.0f : 0.0f) - revAmt);
+            modeFade = juce::jmin (1.0f, modeFade + switchStep);
 
             wowPh += 0.55 / sr; wowPh -= std::floor (wowPh);
             flutPh += 9.0 / sr; flutPh -= std::floor (flutPh);
             const float wob = (std::sin ((float) wowPh * twoPi) * 0.8f + std::sin ((float) flutPh * twoPi) * 0.12f) * warbleMs * 0.001f * (float) sr;
 
-            float rl, rr;
-            if (! reverse)
+            float rl = 0.0f, rr = 0.0f;
+            if (revAmt < 1.0f)
             {
-                rl = hermite (bl, len, (float) wpos - (dL + wob));
-                rr = hermite (br, len, (float) wpos - (dR + wob));
+                const float tf = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * tapFade);
+                float fl1 = hermite (bl, len, (float) wpos - (dL + wob)), fr1 = hermite (br, len, (float) wpos - (dR + wob));
+                if (tf < 1.0f)
+                {
+                    const float fl0 = hermite (bl, len, (float) wpos - (oldL + wob)), fr0 = hermite (br, len, (float) wpos - (oldR + wob));
+                    fl1 = fl0 + (fl1 - fl0) * tf; fr1 = fr0 + (fr1 - fr0) * tf;
+                }
+                rl = fl1 * (1.0f - revAmt); rr = fr1 * (1.0f - revAmt);
             }
-            else
+            if (revAmt > 0.0f)
             {
                 // Two overlapping backwards readers with complementary windows
-                const float D = dL;
+                const float D = juce::jlimit (8.0f, (float) len * 0.45f, dL);   // backwards reading covers twice the time
                 revPos += 1.0f; if (revPos >= D) revPos -= D;
                 const float p2 = std::fmod (revPos + D * 0.5f, D);
                 const float w1 = std::pow (std::sin (juce::MathConstants<float>::pi * revPos / D), 2.0f);
                 const float w2 = 1.0f - w1;
                 const float o1 = 2.0f * revPos + 1.0f + wob, o2 = 2.0f * p2 + 1.0f + wob;
-                rl = w1 * hermite (bl, len, (float) wpos - o1) + w2 * hermite (bl, len, (float) wpos - o2);
-                rr = w1 * hermite (br, len, (float) wpos - o1) + w2 * hermite (br, len, (float) wpos - o2);
+                rl += revAmt * (w1 * hermite (bl, len, (float) wpos - o1) + w2 * hermite (bl, len, (float) wpos - o2));
+                rr += revAmt * (w1 * hermite (br, len, (float) wpos - o1) + w2 * hermite (br, len, (float) wpos - o2));
             }
 
-            // Feedback path
-            float fl = colHP.process (colLP.process (rl * fb, 0), 0);
-            float fr = colHP.process (colLP.process (rr * fb, 1), 1);
-            if (mode == 1) { fl = std::tanh (fl * 1.1f) / 1.1f; fr = std::tanh (fr * 1.1f) / 1.1f; }
-            else if (mode == 2)
+            // Feedback path (crossfading between modes when the Mode changes)
+            const float cl = colHP.process (colLP.process (rl * fb, 0), 0);
+            const float cr = colHP.process (colLP.process (rr * fb, 1), 1);
+            float fl = shapeFeedback (modeNow, cl, 0), fr = shapeFeedback (modeNow, cr, 1);
+            if (modeFade < 1.0f)
             {
-                for (auto& a : diff[0]) fl = a.process (fl, 0.6f);
-                for (auto& a : diff[1]) fr = a.process (fr, 0.6f);
-                fl = std::tanh (fl); fr = std::tanh (fr);
-            }
-            else
-            {
-                // Clean: transparent, with a soft ceiling so infinite hold can't grow
-                if (std::abs (fl) > 0.9f) fl = std::copysign (0.9f + 0.1f * std::tanh ((std::abs (fl) - 0.9f) * 10.0f), fl);
-                if (std::abs (fr) > 0.9f) fr = std::copysign (0.9f + 0.1f * std::tanh ((std::abs (fr) - 0.9f) * 10.0f), fr);
+                const float mf = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * modeFade);
+                fl = shapeFeedback (modePrev, cl, 0) + (fl - shapeFeedback (modePrev, cl, 0)) * mf;
+                fr = shapeFeedback (modePrev, cr, 1) + (fr - shapeFeedback (modePrev, cr, 1)) * mf;
             }
 
             writeFade = juce::jmin (1.0f, writeFade + fadeStep);
             const float xl = block.getSample (0, i);
             const float xr = numCh > 1 ? block.getSample (1, i) : xl;
 
-            if (ping)
-            {
-                bl[wpos] = 0.5f * (xl + xr) * writeFade + fr;
-                br[wpos] = fl;
-            }
-            else
-            {
-                bl[wpos] = xl * writeFade + fl;
-                br[wpos] = xr * writeFade + fr;
-            }
+            // Normal and ping-pong routing, blended while switching
+            const float nl = xl * writeFade + fl, nr = xr * writeFade + fr;
+            const float pl = 0.5f * (xl + xr) * writeFade + fr, pr = fl;
+            bl[wpos] = nl + (pl - nl) * pingAmt;
+            br[wpos] = nr + (pr - nr) * pingAmt;
             wpos = (wpos + 1) % len;
 
             const float m = lastMix + (mix - lastMix) * ((float) (i + 1) / (float) n);
@@ -363,6 +445,7 @@ struct ChronoEngine
         lastMix = mix;
     }
 };
+
 //==============================================================================
 // ABYSS: an 8-line feedback delay network. Room, Hall, Plate or Cavern; decays
 // from a fraction of a second to over a minute; pre-delay, freeze, shimmer
@@ -374,6 +457,10 @@ struct AbyssEngine
     std::array<std::vector<float>, N> lines;
     std::array<int, N> pos {}, lens {};
     std::array<float, N> damp {};
+    std::array<float, N> gNow {}, gTarget {};
+    std::array<float, N> lenNow {};               // line lengths glide when Space changes (no jumps in the tail)    // feedback per line, eased so Freeze never jumps
+    float dampNow = 0.5f;
+    bool easePrimed = false;
     std::array<std::array<Allpass, 4>, 2> inDiff;
     std::vector<float> pre[2];
     int prePos = 0;
@@ -407,6 +494,8 @@ struct AbyssEngine
         pos.fill (0); damp.fill (0.0f);
         prePos = shimPos = 0; shimPh = shimOut = 0.0f;
         lowCut.reset(); highCut.reset();
+        easePrimed = false;
+        lenNow.fill (0.0f);
         modPh = 0.0; lastMix = 0.0f; inGain = 1.0f; spaceShown = -1;
     }
 
@@ -424,7 +513,7 @@ struct AbyssEngine
         const bool freeze = on (c[6]);
         const float t60 = mapLog (c[0], 0.3f, 60.0f);
         const float dampHz = mapLog (1.0f - c[1], 900.0f, 18000.0f) * sp.bright;
-        const float dampCoef = freeze ? 1.0f : 1.0f - std::exp (-twoPi * juce::jmin (dampHz, (float) sr * 0.45f) / (float) sr);
+        const float dampTarget = freeze ? 1.0f : 1.0f - std::exp (-twoPi * juce::jmin (dampHz, (float) sr * 0.45f) / (float) sr);
         const float shimmer = c[2];
         const float mix = c[3];
         const int preSamples = juce::jlimit (0, (int) pre[0].size() - 2, (int) (c[5] * 0.5f * (float) sr));
@@ -432,9 +521,10 @@ struct AbyssEngine
         lowCut.highpass (sr, mapLog (c[8], 20.0f, 1200.0f));
         highCut.lowpass (sr, mapLog (c[9], 1500.0f, 20000.0f));
 
-        std::array<float, N> g {};
         for (int k = 0; k < N; ++k)
-            g[(size_t) k] = freeze ? 1.0f : std::pow (10.0f, -3.0f * (float) lens[(size_t) k] / (t60 * (float) sr));
+            gTarget[(size_t) k] = freeze ? 1.0f : std::pow (10.0f, -3.0f * (float) lens[(size_t) k] / (t60 * (float) sr));
+        const float ease = onePole (sr, 0.04f);   // Freeze and decay changes ease in over ~40 ms
+        if (! easePrimed) { gNow = gTarget; dampNow = dampTarget; easePrimed = true; }
 
         const int numCh = juce::jmin (2, (int) block.getNumChannels());
         const int n = (int) block.getNumSamples();
@@ -462,16 +552,20 @@ struct AbyssEngine
             for (auto& a : inDiff[0]) il = a.process (il, sp.diffusion);
             for (auto& a : inDiff[1]) ir = a.process (ir, sp.diffusion);
 
+            for (int k = 0; k < N; ++k) gNow[(size_t) k] += (gTarget[(size_t) k] - gNow[(size_t) k]) * ease;
+            dampNow += (dampTarget - dampNow) * ease;
             // Read lines (gently modulated) and damp
             modPh += 0.37 / sr; modPh -= std::floor (modPh);
             std::array<float, N> y {};
             for (int k = 0; k < N; ++k)
             {
                 auto& line = lines[(size_t) k];
-                const int L = lens[(size_t) k];
+                if (lenNow[(size_t) k] <= 0.0f) lenNow[(size_t) k] = (float) lens[(size_t) k];
+                lenNow[(size_t) k] += juce::jlimit (-0.25f, 0.25f, ((float) lens[(size_t) k] - lenNow[(size_t) k]) * 0.001f);
+                const float L = lenNow[(size_t) k];
                 const float m = modDepth * std::sin ((float) (modPh + k * 0.125) * twoPi);
-                y[(size_t) k] = hermite (line.data(), (int) line.size(), (float) pos[(size_t) k] - (float) L - m);
-                damp[(size_t) k] += (y[(size_t) k] - damp[(size_t) k]) * dampCoef;
+                y[(size_t) k] = hermite (line.data(), (int) line.size(), (float) pos[(size_t) k] - L - m);
+                damp[(size_t) k] += (y[(size_t) k] - damp[(size_t) k]) * dampNow;
                 y[(size_t) k] = damp[(size_t) k];
             }
 
@@ -490,7 +584,7 @@ struct AbyssEngine
             {
                 auto& line = lines[(size_t) k];
                 const float in = (k % 2 == 0 ? il : ir) * 0.5f;
-                float v = h[(size_t) k] * norm * g[(size_t) k] + in;
+                float v = h[(size_t) k] * norm * gNow[(size_t) k] + in;
                 if (std::abs (v) > 1.5f) v = std::copysign (1.5f, v);   // never let the tank blow up
                 line[(size_t) pos[(size_t) k]] = v;
                 pos[(size_t) k] = (pos[(size_t) k] + 1) % (int) line.size();
@@ -672,11 +766,13 @@ struct TideEngine
     double sr = 44100.0;
     double ph = 0.0;
     float randNow = 0.0f, gateEnv[2] { 1.0f, 1.0f };
+    float lfoSmooth[2] {};
+    bool lfoPrimed = false;
     Rng rng;
     Biquad xoLow, xoHigh;
 
     void prepare (double sampleRate) { sr = sampleRate; reset(); }
-    void reset() { ph = 0.0; randNow = 0.0f; gateEnv[0] = gateEnv[1] = 1.0f; xoLow.reset(); xoHigh.reset(); }
+    void reset() { ph = 0.0; randNow = 0.0f; gateEnv[0] = gateEnv[1] = 1.0f; lfoSmooth[0] = lfoSmooth[1] = 0.0f; lfoPrimed = false; xoLow.reset(); xoHigh.reset(); }
 
     float shapeAt (int shape, double p, bool wrapped)
     {
@@ -708,6 +804,10 @@ struct TideEngine
 
         if (harmonic) { xoLow.lowpass (ctx.sr, 800.0f); xoHigh.highpass (ctx.sr, 800.0f); }
         const float gateCoef = onePole (sr, smoothS);
+        // Square and Random change level in a single step, which clicks. Round the edges
+        // a touch: about 1.5 ms, less at fast rates so the shape keeps its bite.
+        const bool hardEdges = shape == 2 || shape == 3;
+        const float edgeCoef = onePole (sr, (float) juce::jmin (0.0015, 0.06 / juce::jmax (0.01, rate)));
 
         for (int i = 0; i < n; ++i)
         {
@@ -741,8 +841,15 @@ struct TideEngine
                 continue;
             }
 
-            const float lfoL = shapeAt (shape, p, wrapped);
-            const float lfoR = offset > 0.001f ? shapeAt (shape == 3 ? 0 : shape, p + offset, false) : lfoL;
+            float lfoL = shapeAt (shape, p, wrapped);
+            float lfoR = offset > 0.001f ? shapeAt (shape == 3 ? 0 : shape, p + offset, false) : lfoL;
+            if (! lfoPrimed) { lfoSmooth[0] = lfoL; lfoSmooth[1] = lfoR; lfoPrimed = true; }
+            if (hardEdges)
+            {
+                lfoSmooth[0] += (lfoL - lfoSmooth[0]) * edgeCoef; lfoSmooth[1] += (lfoR - lfoSmooth[1]) * edgeCoef;
+                lfoL = lfoSmooth[0]; lfoR = lfoSmooth[1];
+            }
+            else { lfoSmooth[0] = lfoL; lfoSmooth[1] = lfoR; }
 
             for (int ch = 0; ch < numCh; ++ch)
             {

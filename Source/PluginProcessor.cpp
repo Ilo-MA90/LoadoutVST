@@ -7,7 +7,8 @@ using namespace loadout;
 LoadoutProcessor::LoadoutProcessor()
     : AudioProcessor (BusesProperties()
                         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                        .withInput  ("Side Chain", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "LOADOUT", createLayout())
 {
     for (int s = 0; s < numSlots; ++s)
@@ -96,23 +97,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoadoutProcessor::createLayo
                 { return (v > 0.005f ? "+" : "") + juce::String (juce::roundToInt (v * 100.0f)) + "%"; })));
 
         // Aura
-        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_split"), pairName + " Aura Split", false));
-        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_xover"), pairName + " Aura Crossover",
+        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_split"), pairName + " Charm Split", false));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_xover"), pairName + " Charm Crossover",
             juce::NormalisableRange<float> (0.0f, 1.0f), 0.45f,
             juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return hz (map::auraXoverHz (v)); })));
-        layout.add (std::make_unique<juce::AudioParameterChoice> (id ("aura_band"), pairName + " Aura Band", juce::StringArray { "Lows", "Highs" }, 1));
-        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_spread"), pairName + " Aura Spread", false));
-        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_width"), pairName + " Aura Width",
+        layout.add (std::make_unique<juce::AudioParameterChoice> (id ("aura_band"), pairName + " Charm Band", juce::StringArray { "Lows", "Highs" }, 1));
+        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_spread"), pairName + " Charm Spread", false));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_width"), pairName + " Charm Width",
             juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f, pctText));
-        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_invert"), pairName + " Aura Invert", false));
-        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_sens"), pairName + " Aura Sensitivity",
+        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_invert"), pairName + " Charm Invert", false));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_sens"), pairName + " Charm Sensitivity",
             juce::NormalisableRange<float> (0.0f, 1.0f), 0.7f, pctText));
-        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_gate"), pairName + " Aura Gate", false));
-        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_thresh"), pairName + " Aura Threshold",
+        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_gate"), pairName + " Charm Gate", false));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_thresh"), pairName + " Charm Threshold",
             juce::NormalisableRange<float> (0.0f, 1.0f), 0.6f,
             juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
                 { return juce::String (map::auraThreshDb (v), 0) + " dB"; })));
-        layout.add (std::make_unique<juce::AudioParameterChoice> (id ("aura_gmode"), pairName + " Aura Gate Mode", juce::StringArray { "Hits", "Tails" }, 0));
+        layout.add (std::make_unique<juce::AudioParameterChoice> (id ("aura_gmode"), pairName + " Charm Gate Mode", juce::StringArray { "Hits", "Tails" }, 0));
 
         // Flux extras: second destination, follower mode, retrigger, smoothing, 16 steps
         auto bipolar = juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
@@ -132,21 +133,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoadoutProcessor::createLayo
                 std::sin ((float) i * 0.9f) * 0.8f, bipolar));
 
         // Aura extras: Echo, Amplify, Mid/Side, Wet solo
-        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_echo"), pairName + " Aura Echo", false));
-        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_etime"), pairName + " Aura Echo Time",
+        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_echo"), pairName + " Charm Echo", false));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_etime"), pairName + " Charm Echo Time",
             juce::NormalisableRange<float> (0.0f, 1.0f), 0.4f,
             juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return juce::String ((int) mapLog (v, 20.0f, 800.0f)) + " ms"; })));
-        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_amp"), pairName + " Aura Amplify", false));
-        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_amount"), pairName + " Aura Amplify Amount",
+        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_amp"), pairName + " Charm Amplify", false));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id ("aura_amount"), pairName + " Charm Amplify Amount",
             juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f, pctText));
-        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_ms"), pairName + " Aura Mid/Side", false));
-        layout.add (std::make_unique<juce::AudioParameterChoice> (id ("aura_msmode"), pairName + " Aura Mid/Side Mode", juce::StringArray { "Mid", "Side" }, 0));
-        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_solo"), pairName + " Aura Wet Solo", false));
+        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_ms"), pairName + " Charm Mid/Side", false));
+        layout.add (std::make_unique<juce::AudioParameterChoice> (id ("aura_msmode"), pairName + " Charm Mid/Side Mode", juce::StringArray { "Mid", "Side" }, 0));
+        layout.add (std::make_unique<juce::AudioParameterBool> (id ("aura_solo"), pairName + " Charm Wet Solo", false));
 
-        // Fate, Heart and Mirror
-        for (int t : { (int) Fate, (int) Heart, (int) Mirror })
+        // Dice, Mirror, Morph and Sense
+        for (int t : { (int) Fate, (int) Mirror, (int) Morph, (int) Sense })
             for (auto& mp : modifierParams (t))
             {
+                if (juce::String (mp.id).contains ("_save")) continue;   // buttons, not parameters
                 const auto name = pairName + " " + coreInfo (t).name + " " + mp.def.name;
                 if (mp.def.kind == ControlDef::Choice)
                     layout.add (std::make_unique<juce::AudioParameterChoice> (id (mp.id), name, mp.def.options, choiceIndex (mp.def.def, mp.def.options.size())));
@@ -228,16 +230,31 @@ void LoadoutProcessor::swapSlots (int a, int b)
 }
 
 //==============================================================================
-void LoadoutProcessor::SlotDSP::prepare (const juce::dsp::ProcessSpec& spec)
+void LoadoutProcessor::SlotDSP::prepare (const juce::dsp::ProcessSpec& spec, int qualityLog2)
 {
-    ember.prepare (spec.sampleRate);
+    // The distorting stones run at 2x or 4x the sample rate, so their harmonics
+    // don't fold back down as harsh aliasing. Polyphase IIR filters: near-zero delay.
+    osFactor = 1 << qualityLog2;
+    oversampler.reset();
+    if (qualityLog2 > 0)
+    {
+        oversampler = std::make_unique<juce::dsp::Oversampling<float>> ((size_t) spec.numChannels, (size_t) qualityLog2,
+                          juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
+        oversampler->initProcessing ((size_t) spec.maximumBlockSize);
+    }
+    const double osRate = spec.sampleRate * osFactor;
+    ember.prepare (osRate);
+    veil2.prepare (osRate);
+    fury.prepare (osRate);
+    lens.prepare (osRate);
+    frost.prepare (spec.sampleRate); transform.prepare (spec.sampleRate); growth.prepare (spec.sampleRate);
+    recall.prepare (spec.sampleRate); teleport.prepare (spec.sampleRate);
     chrono.prepare (spec.sampleRate);
     abyss.prepare (spec.sampleRate);
-    veil2.prepare (spec.sampleRate);
     tide.prepare (spec.sampleRate);
-    ruin.prepare (spec.sampleRate); fury.prepare (spec.sampleRate); prism.prepare (spec.sampleRate);
+    ruin.prepare (spec.sampleRate); prism.prepare (spec.sampleRate);
     swarm.prepare (spec.sampleRate); shard.prepare (spec.sampleRate); mist.prepare (spec.sampleRate);
-    bell.prepare (spec.sampleRate); ring.prepare (spec.sampleRate); anchor.prepare (spec.sampleRate);
+    bell.prepare (spec.sampleRate); ring.prepare (spec.sampleRate); anchor.prepare (spec.sampleRate); possess.prepare (spec.sampleRate);
     emberTone.prepare (spec);
     emberTone.setType (juce::dsp::FirstOrderTPTFilterType::lowpass);
     delayBuf.setSize ((int) spec.numChannels, (int) (spec.sampleRate * 1.6) + 4);
@@ -255,8 +272,10 @@ void LoadoutProcessor::SlotDSP::reset()
     veil2.reset();
     tide.reset();
     ruin.reset(); fury.reset(); prism.reset(); swarm.reset(); shard.reset();
-    mist.reset(); bell.reset(); ring.reset(); anchor.reset();
+    mist.reset(); bell.reset(); ring.reset(); anchor.reset(); possess.reset();
+    frost.reset(); transform.reset(); growth.reset(); recall.reset(); lens.reset(); teleport.reset();
     emberTone.reset();
+    if (oversampler != nullptr) oversampler->reset();
     delayBuf.clear();
     writePos = 0;
     smoothedDelay = 0.0f;
@@ -278,6 +297,8 @@ void LoadoutProcessor::PairDSP::prepare (int channels, int maxBlock, double samp
     shadowBuf.setSize (2, (int) (sampleRate * 0.15) + 4);
     spreadBuf.setSize (1, (int) (sampleRate * 0.05) + 4);
     crossover.prepare ({ sampleRate, (juce::uint32) maxBlock, (juce::uint32) channels });
+    revBuf.setSize (2, (int) (sampleRate * (2.0 * mirrorMaxSeconds + 0.1)) + 8);
+    revDry.setSize (channels, maxBlock);
     reset();
 }
 
@@ -304,7 +325,11 @@ void LoadoutProcessor::PairDSP::reset()
     catchTimer = 0.0f; subState = 1.0f; subPrev = subLp = quirkPh = 0.0f;
     crushHold[0] = crushHold[1] = 0.0f; crushCount = 0.0f;
     fateOffset = {}; fateTarget = {}; fateLastTick = -1.0; fateLastRoll = 0.0f; fateArmed = true;
-    heartValue = -1.0f; heartGate = 0.0f;
+    morphSmooth = -1.0f; senseEnv = 0.0f; senseFilter.reset(); senseBand = -1;
+    senseLevel = 0.0f; senseDepth1 = senseDepth2 = 0.0f;
+    fusionPrimed = false; mirrorPrimed = false; rampPrimed = false; weaveNow = 0.0f; ratchetPos = 0.0f;
+    revBuf.clear(); revWrite = 0; revWriteFade = 0.0f; revWriteGain = 0.0f;
+    grainPos[0] = grainPos[1] = grainLen[0] = grainLen[1] = grainStart[0] = grainStart[1] = 0;
 }
 
 void LoadoutProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -313,10 +338,16 @@ void LoadoutProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     const auto channels = (juce::uint32) juce::jmax (1, getTotalNumOutputChannels());
     juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) subBlock, channels };
 
-    for (auto& s : slots) { s.prepare (spec); s.currentType = None; }
+    for (auto& s : slots) { s.prepare (spec, getQuality()); s.currentType = None; }
+    preparedRate = sampleRate; preparedBlock = samplesPerBlock;
+    limiter.prepare (sampleRate);
+    setLatencySamples (limiter.latency());
     for (auto& p : pairs) p.prepare ((int) channels, subBlock, sampleRate);
 
     dryBuf.setSize ((int) channels, juce::jmax (subBlock, samplesPerBlock));
+    sideBuf.setSize (2, juce::jmax (subBlock, samplesPerBlock));
+    sideBuf.clear();
+    heldNotes.count = 0;
     subDry.setSize ((int) channels, subBlock);
 
     for (int s = 0; s < numSlots; ++s) activeTypes[(size_t) s] = getSlotType (s);
@@ -336,16 +367,106 @@ bool LoadoutProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
     const auto out = layouts.getMainOutputChannelSet();
     if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
         return false;
-    return out == layouts.getMainInputChannelSet();
+    if (out != layouts.getMainInputChannelSet())
+        return false;
+    // The side chain is optional: off, mono or stereo
+    if (layouts.inputBuses.size() > 1)
+    {
+        const auto side = layouts.getChannelSet (true, 1);
+        if (! side.isDisabled() && side != juce::AudioChannelSet::mono() && side != juce::AudioChannelSet::stereo())
+            return false;
+    }
+    return true;
 }
 
 //==============================================================================
+// Switches and choices (a filter type, a mode...) can't glide, so changing one
+// would make the sound jump. Instead the stone fades to the dry sound for 4 ms,
+// takes the new setting, and fades back in. Live switches (Freeze, Capture,
+// Brake) have their own smooth transitions and are left alone.
+static bool isLiveSwitch (const ControlDef& d)
+{
+    const juce::String nm (d.name);
+    return nm == "Freeze" || nm == "Capture" || nm == "Brake" || nm == "Roll";
+}
+
+static int discreteState (const ControlDef& d, float v)
+{
+    if (d.kind == ControlDef::Choice) return choiceIndex (v, d.options.size());
+    if (d.kind == ControlDef::Toggle) return v >= 0.5f ? 1 : 0;
+    return 0;
+}
+
 void LoadoutProcessor::processSlot (SlotDSP& dsp, int type, juce::dsp::AudioBlock<float>& block, const Controls& c)
 {
     // Empty slots and unlinked modifiers pass audio straight through
     if (! isEffect (type)) return;
 
-    const engine::Context ctx { sr, bpm, dsp.fastGlide };
+    const auto& bank = coreControls (type);
+    if (dsp.heldType != type) { dsp.held = c; dsp.heldType = type; dsp.switching = false; dsp.switchGain = 1.0f; }
+    Controls k = c;
+    bool differs = false;
+    for (int j = 0; j < (int) bank.size(); ++j)
+    {
+        const auto& d = bank[(size_t) j];
+        if ((d.kind != ControlDef::Choice && d.kind != ControlDef::Toggle) || isLiveSwitch (d)) continue;
+        if (discreteState (d, c[(size_t) j]) != discreteState (d, dsp.held[(size_t) j])) differs = true;
+        k[(size_t) j] = dsp.held[(size_t) j];   // keep the old setting until the fade is down
+    }
+    if (differs) dsp.switching = true;
+
+    const int numCh = (int) block.getNumChannels(), n = (int) block.getNumSamples();
+    const float g0 = dsp.switchGain;
+    const float step = (float) n / (0.004f * (float) sr);
+    const float g1 = dsp.switching ? juce::jmax (0.0f, g0 - step) : juce::jmin (1.0f, g0 + step);
+    const bool blend = g0 < 1.0f || g1 < 1.0f;
+    if (blend)
+        for (int ch = 0; ch < juce::jmin (2, numCh); ++ch)
+            juce::FloatVectorOperations::copy (dsp.switchDry[(size_t) ch].data(), block.getChannelPointer ((size_t) ch), juce::jmin (n, (int) dsp.switchDry[0].size()));
+
+    processSlotEngine (dsp, type, block, k);
+
+    if (blend)
+        for (int ch = 0; ch < juce::jmin (2, numCh); ++ch)
+        {
+            auto* d = block.getChannelPointer ((size_t) ch);
+            const auto* dry = dsp.switchDry[(size_t) ch].data();
+            for (int i = 0; i < juce::jmin (n, (int) dsp.switchDry[0].size()); ++i)
+            {
+                const float t = (float) (i + 1) / (float) n;
+                const float x = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * (g0 + (g1 - g0) * t));
+                d[i] = dry[i] + (d[i] - dry[i]) * x;
+            }
+        }
+    dsp.switchGain = g1;
+    if (dsp.switching && g1 <= 0.0f)
+    {
+        for (int j = 0; j < (int) bank.size(); ++j) dsp.held[(size_t) j] = c[(size_t) j];
+        dsp.switching = false;
+    }
+}
+
+void LoadoutProcessor::processSlotEngine (SlotDSP& dsp, int type, juce::dsp::AudioBlock<float>& block, const Controls& c)
+{
+    engine::Context ctx { sr, bpm, dsp.fastGlide };
+    if (sideChannels > 0)
+    {
+        ctx.side[0] = sideBuf.getReadPointer (0, sampleInBlock);
+        ctx.side[1] = sideChannels > 1 ? sideBuf.getReadPointer (1, sampleInBlock) : nullptr;
+    }
+    ctx.notes = &heldNotes;
+    if ((type == Ember || type == Veil || type == Fury || type == Lens) && dsp.oversampler != nullptr)
+    {
+        auto up = dsp.oversampler->processSamplesUp (block);
+        ctx.sr = sr * dsp.osFactor;
+        if (type == Ember) dsp.ember.process (up, c, ctx);
+        else if (type == Veil) dsp.veil2.process (up, c, ctx);
+        else if (type == Lens) dsp.lens.process (up, c, ctx);
+        else dsp.fury.process (up, c, ctx);
+        dsp.oversampler->processSamplesDown (block);
+        return;
+    }
+
     switch (type)
     {
         case Ember:  dsp.ember.process (block, c, ctx);  break;
@@ -372,6 +493,13 @@ void LoadoutProcessor::processSlot (SlotDSP& dsp, int type, juce::dsp::AudioBloc
         case Bell:   dsp.bell.process (block, c, ctx);   break;
         case Ring:   dsp.ring.process (block, c, ctx);   break;
         case Anchor: dsp.anchor.process (block, c, ctx); break;
+        case Possess: dsp.possess.process (block, c, ctx); break;
+        case Frost:     dsp.frost.process (block, c, ctx); break;
+        case Transform: dsp.transform.process (block, c, ctx); break;
+        case Growth:    dsp.growth.process (block, c, ctx); break;
+        case Recall:    dsp.recall.process (block, c, ctx); break;
+        case Lens:      dsp.lens.process (block, c, ctx); break;
+        case Teleport:  dsp.teleport.process (block, c, ctx); break;
         default: break;
     }
 }
@@ -410,8 +538,10 @@ void LoadoutProcessor::processPair (int p, juce::dsp::AudioBlock<float>& block,
             case Flux:  processFlux  (p, fx, types[(size_t) fx], block, k[(size_t) fx]); break;
             case Aura:  processAura  (p, fx, types[(size_t) fx], block, k[(size_t) fx]); break;
             case Fate:  processFate  (p, fx, types[(size_t) fx], block, k[(size_t) fx]); break;
-            case Heart: processHeart (p, fx, types[(size_t) fx], block, k[(size_t) fx]); break;
-            default:    processSlot (slots[(size_t) fx], types[(size_t) fx], block, k[(size_t) fx]); break;   // Mirror: partner plays as normal
+            case Mirror: processMirror (p, fx, types[(size_t) fx], block, k[(size_t) fx]); break;
+            case Morph:  processMorph  (p, fx, types[(size_t) fx], block, k[(size_t) fx]); break;
+            case Sense:  processSense  (p, fx, types[(size_t) fx], block, k[(size_t) fx]); break;
+            default:    processSlot (slots[(size_t) fx], types[(size_t) fx], block, k[(size_t) fx]); break;
         }
     }
     else if (linked && isEffect (ta) && isEffect (tb))
@@ -496,10 +626,21 @@ void LoadoutProcessor::processFusion (int p, juce::dsp::AudioBlock<float>& block
     auto& pd = pairs[(size_t) p];
     const float dt = (float) n / (float) sr;
 
-    float weave = fusionValues[(size_t) p][0]->load();
-    const float bond  = fusionValues[(size_t) p][1]->load();
-    const float pulse = fusionValues[(size_t) p][2]->load();
-    const float quirkKnob = fusionValues[(size_t) p][3]->load();
+    // The fusion knobs glide (a few ms) so jumps don't click
+    {
+        const float a = 1.0f - std::exp (-(float) block.getNumSamples() / (0.01f * (float) sr));
+        for (int kk = 0; kk < numKnobs; ++kk)
+        {
+            const float raw = fusionValues[(size_t) p][(size_t) kk]->load();
+            auto& v = pd.fusionSmooth[(size_t) kk];
+            v = pd.fusionPrimed ? v + (raw - v) * a : raw;
+        }
+        pd.fusionPrimed = true;
+    }
+    float weave = pd.fusionSmooth[0];
+    const float bond  = pd.fusionSmooth[1];
+    const float pulse = pd.fusionSmooth[2];
+    const float quirkKnob = pd.fusionSmooth[3];
 
     // This pairing's hidden quirks (fixed per pairing), scaled by the Quirk knob
     int qs[2]; float qw[2];
@@ -524,7 +665,12 @@ void LoadoutProcessor::processFusion (int p, juce::dsp::AudioBlock<float>& block
     if (q[QRatchet] > 0.0f)
     {
         const double beat = hostPlaying ? ppqAtBlock + (double) sampleInBlock / sr * (bpm / 60.0) : (double) pd.quirkPh * 40.0;
-        if (((int) std::floor (beat * 2.0)) & 1) weave = weave + ((1.0f - weave) - weave) * q[QRatchet];
+        // Each flip is an S-shaped 10 ms crossfade, so the flicker is crisp but never clicks
+        const float want = (((int) std::floor (beat * 2.0)) & 1) ? 1.0f : 0.0f;
+        pd.ratchetPos += juce::jlimit (-1.0f, 1.0f, (want - pd.ratchetPos)) * juce::jmin (1.0f, (float) block.getNumSamples() / (0.01f * (float) sr));
+        pd.ratchetPos = juce::jlimit (0.0f, 1.0f, pd.ratchetPos);
+        const float flip = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * pd.ratchetPos);
+        weave = weave + ((1.0f - weave) - weave) * q[QRatchet] * flip;
     }
 
     // Catch: now and then the loop grabs a moment and holds it
@@ -541,6 +687,18 @@ void LoadoutProcessor::processFusion (int p, juce::dsp::AudioBlock<float>& block
     const float crushLevels = std::pow (2.0f, 12.0f - 8.0f * q[QErode]);
     const float crushStep = 1.0f / (1.0f + q[QErode] * 8.0f);
     const float inKeep = catching ? 1.0f - 0.8f * q[QCatch] : 1.0f;
+
+    // Weave and the loop gain change smoothly inside each piece of audio (no staircase),
+    // and Ratchet's flips are eased over a few ms
+    if (! pd.rampPrimed) pd.weaveNow = weave;
+    pd.weaveNow += (weave - pd.weaveNow) * (1.0f - std::exp (-(float) n / (0.002f * (float) sr)));
+    if (! pd.rampPrimed) { pd.weaveLast = pd.weaveNow; pd.fbLast = fbGain; pd.keepLast = inKeep; pd.rampPrimed = true; }
+    // Catch grabs and releases the loop: ease that over ~5 ms rather than one step
+    const float qe = 1.0f - std::exp (-(float) n / (0.005f * (float) sr));
+    const float fbEased = pd.fbLast + (fbGain - pd.fbLast) * qe;
+    const float keepEased = pd.keepLast + (inKeep - pd.keepLast) * qe;
+    const float w0 = pd.weaveLast, w1 = pd.weaveNow, g0 = pd.fbLast, g1 = fbEased, k0 = pd.keepLast, k1 = keepEased;
+    pd.weaveLast = w1; pd.fbLast = g1; pd.keepLast = k1;
 
     for (int ch = 0; ch < numCh; ++ch)
     {
@@ -561,7 +719,8 @@ void LoadoutProcessor::processFusion (int p, juce::dsp::AudioBlock<float>& block
             const float y = f - pd.dcX[c] + 0.995f * pd.dcY[c];
             pd.dcX[c] = f;
             pd.dcY[c] = y;
-            d[i] = d[i] * inKeep + std::tanh (y) * fbGain * fbSign;
+            const float t = (float) (i + 1) / (float) n;
+            d[i] = d[i] * (k0 + (k1 - k0) * t) + std::tanh (y) * (g0 + (g1 - g0) * t) * fbSign;
             in[i] = d[i];
         }
     }
@@ -586,7 +745,7 @@ void LoadoutProcessor::processFusion (int p, juce::dsp::AudioBlock<float>& block
     {
         auto* d = block.getChannelPointer ((size_t) ch);
         const auto* in = pd.input.getReadPointer (ch);
-        for (int i = 0; i < n; ++i) d[i] = d[i] + (in[i] - d[i]) * weave;
+        for (int i = 0; i < n; ++i) d[i] = d[i] + (in[i] - d[i]) * (w0 + (w1 - w0) * (float) (i + 1) / (float) n);
     }
 
     // Shadow: B hears everything a moment late
@@ -966,7 +1125,7 @@ void LoadoutProcessor::processFate (int p, int fx, int type, juce::dsp::AudioBlo
             pd.fateTarget[(size_t) j] = eligible ? pd.rng.nextFloat() * 2.0f - 1.0f : 0.0f;
         }
 
-    const float g = glide < 0.01f ? 1.0f : 1.0f - std::exp (-dt / (glide * glide * 0.5f));
+    const float g = 1.0f - std::exp (-dt / juce::jmax (0.005f, glide * glide * 0.5f));   // at least 5 ms, never a jump
     auto mk = k;
     for (int j = 0; j < (int) bank.size(); ++j)
     {
@@ -977,106 +1136,200 @@ void LoadoutProcessor::processFate (int p, int fx, int type, juce::dsp::AudioBlo
 }
 
 //==============================================================================
-// Heart: MIDI notes set the partner's pitch-like control (or any you choose);
-// optionally the partner only sounds while a note is held.
-void LoadoutProcessor::processHeart (int p, int fx, int type, juce::dsp::AudioBlock<float>& block, const Controls& k)
+// Mirror: the linked stone's sound is heard backwards. Each piece of the
+// recent past is played in reverse; two overlapping pieces with smooth fades
+// keep it seamless. "Effect only" reverses just what the stone adds.
+void LoadoutProcessor::processMirror (int p, int fx, int type, juce::dsp::AudioBlock<float>& block, const Controls& k)
 {
     auto& pd = pairs[(size_t) p];
-    const int target = (int) param (modId (p, "heart_target")) - 1;   // -1 = auto
-    const float glide = param (modId (p, "heart_glide"));
-    const float velAmt = param (modId (p, "heart_velocity"));
-    const bool gate = param (modId (p, "heart_gate")) > 0.5f;
-    const int n = (int) block.getNumSamples(), numCh = (int) block.getNumChannels();
-    const float dt = (float) n / (float) sr;
+    const int numCh = (int) block.getNumChannels(), n = (int) block.getNumSamples();
+    // Mix and Effect Only glide (a few ms) instead of switching at once
+    const float sA = 1.0f - std::exp (-1.0f / (0.006f * (float) sr));
+    const float onlyTarget = param (modId (p, "mirror_only")) > 0.5f ? 1.0f : 0.0f;
+    const float mixTarget = param (modId (p, "mirror_mix"));
+    if (! pd.mirrorPrimed) { pd.mirrorOnly = onlyTarget; pd.mirrorMix = mixTarget; pd.mirrorPrimed = true; }
 
-    // Which control does a note drive, and how does a note map onto it?
-    int idx = target;
-    auto noteToValue = [type] (int note)
+    for (int ch = 0; ch < numCh; ++ch)
+        juce::FloatVectorOperations::copy (pd.revDry.getWritePointer (ch), block.getChannelPointer ((size_t) ch), n);
+
+    processSlot (slots[(size_t) fx], type, block, k);
+
+    double seconds = mirrorLengthSeconds (param (modId (p, "mirror_length")));
+    if (param (modId (p, "mirror_sync")) > 0.5f)
+        seconds = mirrorDivisionBeats ((int) param (modId (p, "mirror_div"))) * 60.0 / bpm;
+    seconds = juce::jlimit (0.03, (double) mirrorMaxSeconds, seconds);
+    const int len = juce::jmax (64, (int) (seconds * sr));
+    const int size = pd.revBuf.getNumSamples();
+    if (pd.grainLen[0] == 0) { pd.grainLen[0] = pd.grainLen[1] = len; pd.grainPos[0] = 0; pd.grainPos[1] = len / 2; pd.grainStart[0] = pd.grainStart[1] = pd.revWrite; }
+
+    for (int i = 0; i < n; ++i)
     {
-        const float hz = 440.0f * std::pow (2.0f, ((float) note - 69.0f) / 12.0f);
-        auto inv = [] (float v, float lo, float hi) { return juce::jlimit (0.0f, 1.0f, std::log (v / lo) / std::log (hi / lo)); };
-        switch (type)
+        pd.mirrorOnly += (onlyTarget - pd.mirrorOnly) * sA;
+        pd.mirrorMix += (mixTarget - pd.mirrorMix) * sA;
+        const float only = pd.mirrorOnly, mixAmt = pd.mirrorMix;
+        // What gets reversed: the stone's whole output, or only what it adds (blended while switching)
+        float src[2];
+        for (int ch = 0; ch < 2; ++ch)
         {
-            case Bell:   return juce::jlimit (0.0f, 1.0f, ((float) note - 24.0f) / 72.0f);
-            case Veil:   return inv (hz * 2.0f, 40.0f, 18000.0f);
-            case Ring:   return inv (hz, 1.0f, 5000.0f);
-            case Prism:  return juce::jlimit (0.0f, 1.0f, ((float) (note - 60) + 24.0f) / 48.0f);
-            case Chrono: return inv (1000.0f / hz, 10.0f, 10000.0f);   // echo time = one cycle: plucked tones
-            default:     return juce::jlimit (0.0f, 1.0f, ((float) note - 36.0f) / 60.0f);
+            const int c = juce::jmin (ch, numCh - 1);
+            const float y = block.getSample (c, i);
+            src[ch] = y - only * pd.revDry.getSample (c, i);
+            pd.revBuf.setSample (ch, pd.revWrite, src[ch] * pd.revWriteGain);
         }
-    };
-    if (idx < 0) idx = 0;
 
-    if (heartNote >= 0)
-    {
-        const float target01 = noteToValue (heartNote);
-        if (pd.heartValue < 0.0f) pd.heartValue = target01;
-        const float g = glide < 0.01f ? 1.0f : 1.0f - std::exp (-dt / (glide * glide * 0.5f));
-        pd.heartValue += (target01 - pd.heartValue) * g;
-    }
+        float rev[2] { 0.0f, 0.0f };
+        for (int g = 0; g < 2; ++g)
+        {
+            if (pd.grainPos[g] >= pd.grainLen[g])
+            {
+                pd.grainPos[g] = 0;
+                pd.grainLen[g] = len;
+                pd.grainStart[g] = pd.revWrite;
+            }
+            const int j = pd.grainPos[g];
+            const float w = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) j / (float) pd.grainLen[g]);
+            int idx = pd.grainStart[g] - 1 - j;
+            while (idx < 0) idx += size;
+            for (int ch = 0; ch < 2; ++ch) rev[ch] += pd.revBuf.getSample (ch, idx) * w;
+            ++pd.grainPos[g];
+        }
+        if (++pd.revWrite >= size) pd.revWrite = 0;
+        pd.revWriteFade = juce::jmin (1.0f, pd.revWriteFade + 1.0f / (0.01f * (float) sr));
+        pd.revWriteGain = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * pd.revWriteFade);
 
-    auto mk = k;
-    if (pd.heartValue >= 0.0f && idx < numControls) mk[(size_t) idx] = pd.heartValue;
-
-    // Velocity pushes the partner's last main control (usually Mix)
-    const auto& bank = coreControls (type);
-    int mixIdx = -1;
-    for (int j = 0; j < (int) bank.size(); ++j) if (bank[(size_t) j].main) mixIdx = j;
-    if (mixIdx >= 0 && mixIdx != idx && heartNote >= 0)
-        mk[(size_t) mixIdx] = juce::jlimit (0.0f, 1.0f, k[(size_t) mixIdx] * (1.0f - velAmt + velAmt * heartVelocity * 1.2f));
-
-    processSlot (slots[(size_t) fx], type, block, mk);
-
-    if (gate)
-    {
-        const float target01 = heartHeld ? 1.0f : 0.0f;
-        const float prev = pd.heartGate;
-        pd.heartGate += (target01 - pd.heartGate) * (1.0f - std::exp (-dt / (heartHeld ? 0.005f : 0.12f)));
         for (int ch = 0; ch < numCh; ++ch)
         {
-            auto* d = block.getChannelPointer ((size_t) ch);
-            const auto* in = pd.pre.getReadPointer (ch);
-            for (int i = 0; i < n; ++i)
-            {
-                const float g = prev + (pd.heartGate - prev) * ((float) (i + 1) / (float) n);
-                d[i] = in[i] + (d[i] - in[i]) * g;
-            }
+            const float y = block.getSample (ch, i);
+            const float forward = y - only * pd.revDry.getSample (ch, i);
+            const float base = only * pd.revDry.getSample (ch, i);
+            block.setSample (ch, i, base + forward * (1.0f - mixAmt) + rev[ch] * mixAmt);
         }
     }
 }
 
 //==============================================================================
-// Mirror: a linked Mirror copies its partner (core and live settings) onto
-// another slot, with an optional shift of its first control and a level.
-void LoadoutProcessor::applyMirrors (std::array<int, numSlots>& types, std::array<Controls, numSlots>& k,
-                                     const std::array<bool, numPairs>& linked) const
+// Morph: blends between two saved setups (A and B) of the linked stone.
+// A setup that hasn't been saved yet is simply the stone's current settings.
+void LoadoutProcessor::morphSave (int p, int which)
 {
-    for (int p = 0; p < numPairs; ++p)
-    {
-        if (! linked[(size_t) p]) continue;
-        const int a = p * 2, b = a + 1;
-        const int mod = types[(size_t) a] == Mirror ? a : types[(size_t) b] == Mirror ? b : -1;
-        if (mod < 0) continue;
-        const int src = partnerOf (mod);
-        if (! isEffect (types[(size_t) src])) continue;
-        const int dst = juce::jlimit (0, numSlots - 1, (int) param (modId (p, "mirror_target")));
-        if (pairOf (dst) == p) continue;                       // can't copy onto its own pair
-        types[(size_t) dst] = types[(size_t) src];
-        k[(size_t) dst] = k[(size_t) src];
-        k[(size_t) dst][0] = juce::jlimit (0.0f, 1.0f, k[(size_t) src][0] + (param (modId (p, "mirror_shift")) - 0.5f));
-        // Level scales the copy's last main control (its Mix, for most cores)
-        const auto& bank = coreControls (types[(size_t) src]);
-        for (int j = (int) bank.size() - 1; j >= 0; --j)
-            if (bank[(size_t) j].main) { k[(size_t) dst][(size_t) j] *= param (modId (p, "mirror_level")); break; }
-    }
+    if (p < 0 || p >= numPairs || which < 0 || which > 1) return;
+    const int a = p * 2, b = a + 1;
+    const int fx = getSlotType (a) == Morph ? b : a;
+    for (int j = 0; j < numControls; ++j)
+        morphSnap[(size_t) p][(size_t) which][(size_t) j].store (knobValues[(size_t) fx][(size_t) j]->load());
+    morphSaved[(size_t) p][(size_t) which].store (true);
 }
 
-void LoadoutProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void LoadoutProcessor::processMorph (int p, int fx, int type, juce::dsp::AudioBlock<float>& block, const Controls& k)
+{
+    auto& pd = pairs[(size_t) p];
+    const float target = param (modId (p, "morph_amount"));
+    const float glide = param (modId (p, "morph_glide"));
+    const float dt = (float) block.getNumSamples() / (float) sr;
+    if (pd.morphSmooth < 0.0f) pd.morphSmooth = target;
+    const float tc = glide * glide * 2.0f;
+    pd.morphSmooth += (target - pd.morphSmooth) * (1.0f - std::exp (-dt / juce::jmax (0.005f, tc)));   // at least 5 ms
+    const float t = pd.morphSmooth;
+
+    const auto& bank = coreControls (type);
+    Controls mk = k;
+    const bool hasA = morphSaved[(size_t) p][0].load(), hasB = morphSaved[(size_t) p][1].load();
+    for (int j = 0; j < numControls; ++j)
+    {
+        const float va = hasA ? morphSnap[(size_t) p][0][(size_t) j].load() : k[(size_t) j];
+        const float vb = hasB ? morphSnap[(size_t) p][1][(size_t) j].load() : k[(size_t) j];
+        const bool stepped = j < (int) bank.size() && bank[(size_t) j].kind != ControlDef::Knob;
+        mk[(size_t) j] = stepped ? (t < 0.5f ? va : vb) : va + (vb - va) * t;   // switches and choices change halfway
+    }
+    processSlot (slots[(size_t) fx], type, block, mk);
+}
+
+//==============================================================================
+// Sense: the loudness of another track (side chain), or this one, moves up to
+// two of the linked stone's controls.
+void LoadoutProcessor::processSense (int p, int fx, int type, juce::dsp::AudioBlock<float>& block, const Controls& k)
+{
+    auto& pd = pairs[(size_t) p];
+    const int n = (int) block.getNumSamples();
+    const bool fromSide = (int) param (modId (p, "sense_source")) == 0;
+    const int band = (int) param (modId (p, "sense_band"));
+    if (band != pd.senseBand)
+    {
+        pd.senseBand = band;
+        if (band == 1) pd.senseFilter.lowpass (sr, 150.0f, 0.7f);
+        else if (band == 2) pd.senseFilter.highpass (sr, 2500.0f, 0.7f);
+        pd.senseFilter.reset();
+    }
+    const float att = engine::onePole (sr, mapLog (param (modId (p, "sense_attack")), 0.0005f, 0.1f));
+    const float rel = engine::onePole (sr, mapLog (param (modId (p, "sense_release")), 0.01f, 2.0f));
+
+    const int numCh = (int) block.getNumChannels();
+    for (int i = 0; i < n; ++i)
+    {
+        float x = 0.0f;
+        if (fromSide)
+        {
+            if (sideChannels > 0)
+            {
+                x = sideBuf.getSample (0, sampleInBlock + i);
+                if (sideChannels > 1) x = 0.5f * (x + sideBuf.getSample (1, sampleInBlock + i));
+            }
+        }
+        else
+        {
+            for (int ch = 0; ch < numCh; ++ch) x += block.getSample (ch, i);
+            x /= (float) juce::jmax (1, numCh);
+        }
+        if (band > 0) x = pd.senseFilter.process (x, 0);
+        const float a = std::abs (x);
+        pd.senseEnv += (a - pd.senseEnv) * (a > pd.senseEnv ? att : rel);
+    }
+    // -50 dB .. 0 dB maps onto 0 .. 1, with a short glide so the controls it moves never jump
+    const float rawLevel = juce::jlimit (0.0f, 1.0f, (juce::Decibels::gainToDecibels (pd.senseEnv, -100.0f) + 50.0f) / 50.0f);
+    pd.senseLevel += (rawLevel - pd.senseLevel) * (1.0f - std::exp (-(float) n / (0.003f * (float) sr)));
+    const float level = pd.senseLevel;
+    // Changing what it listens to (or the band) fades over a few ms rather than jumping
+    const float depthTarget1 = (param (modId (p, "sense_depth")) - 0.5f) * 2.0f;
+    const float depthTarget2 = (param (modId (p, "sense_depth2")) - 0.5f) * 2.0f;
+    const float dA = 1.0f - std::exp (-(float) n / (0.008f * (float) sr));
+    pd.senseDepth1 += (depthTarget1 - pd.senseDepth1) * dA;
+    pd.senseDepth2 += (depthTarget2 - pd.senseDepth2) * dA;
+
+    Controls mk = k;
+    const auto& bank = coreControls (type);
+    auto apply = [&] (int target, float depth)
+    {
+        auto one = [&] (int j) { if (j >= 0 && j < numControls) mk[(size_t) j] = juce::jlimit (0.0f, 1.0f, mk[(size_t) j] + level * depth); };
+        if (target == numControls)
+        {
+            for (int j = 0; j < (int) bank.size(); ++j) if (bank[(size_t) j].main && bank[(size_t) j].kind == ControlDef::Knob) one (j);
+        }
+        else one (target);
+    };
+    apply ((int) param (modId (p, "sense_target")), pd.senseDepth1);
+    const int t2 = (int) param (modId (p, "sense_target2"));
+    if (t2 > 0) apply (t2 - 1, pd.senseDepth2);
+    processSlot (slots[(size_t) fx], type, block, mk);
+}
+
+
+void LoadoutProcessor::processBlock (juce::AudioBuffer<float>& whole, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
 
-    for (auto ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
-        buffer.clear (ch, 0, buffer.getNumSamples());
+    // Keep a copy of the side chain (if the host sends one), then work on the main bus only
+    sideChannels = 0;
+    if (getBusCount (true) > 1)
+        if (auto* bus = getBus (true, 1); bus != nullptr && bus->isEnabled())
+        {
+            auto side = getBusBuffer (whole, true, 1);
+            sideChannels = juce::jmin (2, side.getNumChannels());
+            const int ns = juce::jmin (side.getNumSamples(), sideBuf.getNumSamples());
+            for (int ch = 0; ch < sideChannels; ++ch)
+                sideBuf.copyFrom (ch, 0, side, ch, 0, ns);
+            if (ns < side.getNumSamples()) sideChannels = 0;   // unexpected block size: ignore rather than read past the end
+        }
+    auto buffer = getBusBuffer (whole, false, 0);
 
     juce::dsp::AudioBlock<float> full (buffer);
     const int total = buffer.getNumSamples();
@@ -1090,15 +1343,38 @@ void LoadoutProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             hostPlaying = pos->getIsPlaying() && pos->getPpqPosition().hasValue();
         }
 
-    // Heart listens to incoming notes (latest note wins)
+    // Possess listens to the notes being held
     for (const auto meta : midi)
     {
         const auto msg = meta.getMessage();
-        if (msg.isNoteOn()) { heartNote = msg.getNoteNumber(); heartVelocity = msg.getFloatVelocity(); heartHeld = true; }
-        else if (msg.isNoteOff() && msg.getNoteNumber() == heartNote) heartHeld = false;
-        else if (msg.isAllNotesOff() || msg.isAllSoundOff()) heartHeld = false;
+        auto& h = heldNotes;
+        if (msg.isNoteOn())
+        {
+            bool found = false;
+            for (int i = 0; i < h.count; ++i) if (h.note[i] == msg.getNoteNumber()) { h.velocity[i] = msg.getFloatVelocity(); found = true; }
+            if (! found)
+            {
+                if (h.count == engine::NoteList::maxNotes)   // drop the oldest
+                {
+                    for (int i = 1; i < h.count; ++i) { h.note[i - 1] = h.note[i]; h.velocity[i - 1] = h.velocity[i]; }
+                    --h.count;
+                }
+                h.note[h.count] = msg.getNoteNumber(); h.velocity[h.count] = msg.getFloatVelocity(); ++h.count;
+            }
+        }
+        else if (msg.isNoteOff())
+        {
+            for (int i = 0; i < h.count; ++i)
+                if (h.note[i] == msg.getNoteNumber())
+                {
+                    for (int j = i + 1; j < h.count; ++j) { h.note[j - 1] = h.note[j]; h.velocity[j - 1] = h.velocity[j]; }
+                    --h.count;
+                    break;
+                }
+        }
+        else if (msg.isAllNotesOff() || msg.isAllSoundOff()) h.count = 0;
     }
-    // MIDI is only read (for Heart), never removed, so anything after Loadout still receives it
+    // MIDI is only read, never removed, so anything after Loadout still receives it
 
     if (panicRequest.exchange (false))
         panicPending = true;   // fade out (8 ms), clear everything, fade back in
@@ -1111,6 +1387,10 @@ void LoadoutProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             anything = getSlotType (s) != None || activeTypes[(size_t) s] != None;
         if (! anything && std::abs (outputValue->load()) < 0.05f)
         {
+            // Untouched apart from the limiter's small fixed delay (reported to the host)
+            const int nc = juce::jmin (2, buffer.getNumChannels());
+            for (int i = 0; i < total; ++i)
+                limiter.process (buffer.getWritePointer (0) + i, nc > 1 ? buffer.getWritePointer (1) + i : nullptr, nc, false);
             dcX = {}; dcY = {}; limGain = 1.0f;
             morph = 1.0f; morphState = 0;
             return;
@@ -1125,18 +1405,29 @@ void LoadoutProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         const int numCh = (int) block.getNumChannels();
 
         // ---- Smooth swaps: changes to cores or links wait for a quick fade ----
-        // Effective layout = parameters plus any Mirror copies
         std::array<int, numSlots> wantTypes {};
         std::array<bool, numPairs> wantLinked {};
         std::array<Controls, numSlots> k {};
+        // Knobs glide for a few milliseconds instead of jumping (automation steps, clicks on a knob)
+        const float knobGlide = 1.0f - std::exp (-(float) n / (0.008f * (float) sr));
         for (int s = 0; s < numSlots; ++s)
         {
             wantTypes[(size_t) s] = getSlotType (s);
+            const int t = activeTypes[(size_t) s];
+            const auto& bank = coreControls (t);
+            auto& sm = knobSmooth[(size_t) s];
+            const bool snap = knobSmoothType[(size_t) s] != t;
+            knobSmoothType[(size_t) s] = t;
             for (int j = 0; j < numControls; ++j)
-                k[(size_t) s][(size_t) j] = knobValues[(size_t) s][(size_t) j]->load();
+            {
+                const float raw = knobValues[(size_t) s][(size_t) j]->load();
+                const bool smooth = j < (int) bank.size() && bank[(size_t) j].kind == ControlDef::Knob;
+                if (snap || ! smooth) sm[(size_t) j] = raw;
+                else sm[(size_t) j] += (raw - sm[(size_t) j]) * knobGlide;
+                k[(size_t) s][(size_t) j] = sm[(size_t) j];
+            }
         }
         for (int p = 0; p < numPairs; ++p) wantLinked[(size_t) p] = isLinked (p);
-        applyMirrors (wantTypes, k, wantLinked);
 
         bool pending = false;
         for (int s = 0; s < numSlots; ++s) pending |= wantTypes[(size_t) s] != activeTypes[(size_t) s];
@@ -1235,6 +1526,7 @@ void LoadoutProcessor::applySafetyOutput (juce::AudioBuffer<float>& buffer)
         resetAll();
         dcX = {}; dcY = {};
         limGain = 1.0f;
+        limiter.reset();
         morph = 0.0f;
         morphState = 2;
         return;
@@ -1254,25 +1546,121 @@ void LoadoutProcessor::applySafetyOutput (juce::AudioBuffer<float>& buffer)
         }
     }
 
-    // 3. Peak limiter with a hard ceiling at -0.3 dBFS
-    constexpr float ceiling = 0.966f;
-    const float release = 1.0f - std::exp (-1.0f / (0.08f * (float) sr));
+    // 3. Look-ahead true-peak limiter, ceiling -0.3 dBFS
     for (int i = 0; i < total; ++i)
+        limiter.process (buffer.getWritePointer (0) + i, numCh > 1 ? buffer.getWritePointer (1) + i : nullptr, numCh, true);
+}
+
+void LoadoutProcessor::setQuality (int q)
+{
+    q = juce::jlimit (0, 2, q);
+    if (q == getQuality()) return;
+    apvts.state.setProperty ("quality", q, nullptr);
+    if (preparedRate <= 0.0) return;   // applied at the next prepare
+    // Rebuild the oversamplers with audio paused for a moment (message thread only)
+    suspendProcessing (true);
+    const auto channels = (juce::uint32) juce::jmax (1, getTotalNumOutputChannels());
+    juce::dsp::ProcessSpec spec { preparedRate, (juce::uint32) subBlock, channels };
+    for (int s = 0; s < numSlots; ++s) { slots[(size_t) s].prepare (spec, q); slots[(size_t) s].currentType = activeTypes[(size_t) s]; }
+    morph = 0.0f; morphState = 2;   // fade back in
+    suspendProcessing (false);
+}
+
+//==============================================================================
+void LoadoutProcessor::Limiter::prepare (double sr)
+{
+    look = juce::jmax (8, (int) std::round (sr * 0.0015));
+    delayLen = look - 1 + (histLen - 1 - (histLen / 2 - 1));   // look-ahead + the peak estimator's own delay
+    for (auto& d : delay) d.assign ((size_t) delayLen, 0.0f);
+    req.assign ((size_t) look, 1.0f);
+    held.assign ((size_t) look, 1.0f);
+    release = 1.0f - std::exp (-1.0f / (0.06f * (float) sr));
+
+    // Windowed-sinc filters that estimate the waveform between samples (4x)
+    const int mid = histLen / 2 - 1;   // estimate between taps mid and mid+1
+    for (int k = 0; k < 3; ++k)
     {
-        float peak = 0.0f;
-        for (int ch = 0; ch < numCh; ++ch)
-            peak = juce::jmax (peak, std::abs (buffer.getSample (ch, i)));
-
-        const float target = peak > ceiling ? ceiling / peak : 1.0f;
-        if (target < limGain) limGain = target;
-        else limGain += (target - limGain) * release;
-
-        for (int ch = 0; ch < numCh; ++ch)
+        const double frac = (k + 1) * 0.25;
+        double sum = 0.0;
+        for (int t = 0; t < histLen; ++t)
         {
-            const float v = buffer.getSample (ch, i) * limGain;
-            buffer.setSample (ch, i, juce::jlimit (-ceiling, ceiling, v));
+            const double x = (double) (t - mid) - frac;
+            const double pi = juce::MathConstants<double>::pi;
+            const double sinc = std::abs (x) < 1e-9 ? 1.0 : std::sin (pi * x) / (pi * x);
+            const double u = x / (histLen / 2.0);
+            const double w = std::abs (u) >= 1.0 ? 0.0 : 0.42 + 0.5 * std::cos (pi * u) + 0.08 * std::cos (2.0 * pi * u);
+            phase[k][t] = (float) (sinc * w);
+            sum += phase[k][t];
+        }
+        for (int t = 0; t < histLen; ++t) phase[k][t] = (float) (phase[k][t] / sum);
+    }
+    reset();
+}
+
+void LoadoutProcessor::Limiter::reset()
+{
+    for (auto& d : delay) std::fill (d.begin(), d.end(), 0.0f);
+    std::fill (req.begin(), req.end(), 1.0f);
+    std::fill (held.begin(), held.end(), 1.0f);
+    for (auto& h : hist) std::fill (std::begin (h), std::end (h), 0.0f);
+    delayPos = histPos = ringPos = 0;
+    heldSum = (double) look;
+    gain = 1.0f;
+}
+
+// One sample. Peaks (including ones between samples) are seen 'look' samples
+// early; the gain eases down over that time so it is already low enough when
+// the peak arrives, then recovers smoothly.
+float LoadoutProcessor::Limiter::process (float* l, float* r, int numCh, bool active)
+{
+    constexpr float ceiling = 0.966f;   // -0.3 dBFS
+    float* io[2] { l, r };
+    const int mid = histLen / 2 - 1;
+
+    float peak = 0.0f;
+    for (int ch = 0; ch < numCh; ++ch)
+    {
+        hist[ch][histPos] = *io[ch];
+        if (! active) continue;
+        // hist in time order: oldest is at histPos + 1
+        float ordered[histLen];
+        for (int t = 0; t < histLen; ++t) ordered[t] = hist[ch][(histPos + 1 + t) % histLen];
+        peak = juce::jmax (peak, std::abs (ordered[mid]));
+        for (int k = 0; k < 3; ++k)
+        {
+            float acc = 0.0f;
+            for (int t = 0; t < histLen; ++t) acc += ordered[t] * phase[k][t];
+            peak = juce::jmax (peak, std::abs (acc));
         }
     }
+    histPos = (histPos + 1) % histLen;
+
+    // Required gain, held over the look-ahead, then averaged over it: the gain is
+    // guaranteed low enough by the time the peak comes out of the delay
+    constexpr float target = 0.955f;    // aim a little under the ceiling: headroom for peaks between the estimated points
+    const float need = (active && peak > target) ? target / peak : 1.0f;
+    req[(size_t) ringPos] = need;
+    float mn = 1.0f;
+    for (float v : req) mn = juce::jmin (mn, v);
+    heldSum += (double) mn - (double) held[(size_t) ringPos];
+    held[(size_t) ringPos] = mn;
+    ringPos = (ringPos + 1) % look;
+    if (ringPos == 0) { heldSum = 0.0; for (float v : held) heldSum += v; }   // no slow drift
+    const float smooth = (float) (heldSum / (double) look);
+
+    gain = smooth < gain ? smooth : gain + (smooth - gain) * release;
+    if (! active) gain = 1.0f;
+
+    // Delay the audio so it lines up with the gain
+    for (int ch = 0; ch < numCh; ++ch)
+    {
+        auto& d = delay[(size_t) ch];
+        const float out = d[(size_t) delayPos];
+        d[(size_t) delayPos] = *io[ch];
+        *io[ch] = active ? juce::jlimit (-ceiling, ceiling, out * gain) : out;
+    }
+    delayPos = (delayPos + 1) % delayLen;
+    return gain;
 }
 
 //==============================================================================
@@ -1283,7 +1671,23 @@ juce::AudioProcessorEditor* LoadoutProcessor::createEditor()
 
 void LoadoutProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
-    if (auto xml = apvts.copyState().createXml())
+    auto state = apvts.copyState();
+    state.removeChild (state.getChildWithName ("MORPH"), nullptr);
+    juce::ValueTree morphTree ("MORPH");
+    for (int p = 0; p < numPairs; ++p)
+        for (int w = 0; w < 2; ++w)
+        {
+            if (! morphSaved[(size_t) p][(size_t) w].load()) continue;
+            juce::ValueTree snap ("SNAP");
+            snap.setProperty ("pair", p, nullptr);
+            snap.setProperty ("which", w, nullptr);
+            juce::String values;
+            for (int j = 0; j < numControls; ++j) values << juce::String (morphSnap[(size_t) p][(size_t) w][(size_t) j].load(), 6) << " ";
+            snap.setProperty ("values", values.trim(), nullptr);
+            morphTree.appendChild (snap, nullptr);
+        }
+    state.appendChild (morphTree, nullptr);
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
 
@@ -1291,7 +1695,32 @@ void LoadoutProcessor::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (apvts.state.getType()))
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+        {
+            const int before = getQuality();
+            auto tree = juce::ValueTree::fromXml (*xml);
+            for (auto& row : morphSaved) for (auto& b : row) b.store (false);
+            if (auto morphTree = tree.getChildWithName ("MORPH"); morphTree.isValid())
+            {
+                for (auto snap : morphTree)
+                {
+                    const int pr = (int) snap.getProperty ("pair"), w = (int) snap.getProperty ("which");
+                    if (pr < 0 || pr >= numPairs || w < 0 || w > 1) continue;
+                    auto values = juce::StringArray::fromTokens (snap.getProperty ("values").toString(), " ", "");
+                    for (int j = 0; j < numControls && j < values.size(); ++j)
+                        morphSnap[(size_t) pr][(size_t) w][(size_t) j].store (juce::jlimit (0.0f, 1.0f, values[j].getFloatValue()));
+                    morphSaved[(size_t) pr][(size_t) w].store (true);
+                }
+                tree.removeChild (morphTree, nullptr);
+            }
+            const int wanted = juce::jlimit (0, 2, (int) tree.getProperty ("quality", 1));
+            tree.setProperty ("quality", before, nullptr);
+            apvts.replaceState (tree);
+            if (wanted != before)
+            {
+                if (juce::MessageManager::existsAndIsCurrentThread()) setQuality (wanted);
+                else apvts.state.setProperty ("quality", wanted, nullptr);   // applied at the next prepare
+            }
+        }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

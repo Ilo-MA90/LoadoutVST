@@ -92,6 +92,7 @@ public:
 
     std::function<void (int)> onSelect;
     std::function<void (const juce::String&)> onHoverText;
+    std::function<void (int slot, int type)> onReplaceRequest;   // dropping onto a filled slot asks first
     int selected = 0;
     float phase = 0.0f;
     const Theme* theme = &modernTheme();
@@ -174,6 +175,24 @@ private:
 };
 
 //==============================================================================
+// "Are you sure?" box drawn in the plug-in's own style
+class ConfirmOverlay : public juce::Component
+{
+public:
+    ConfirmOverlay();
+    void ask (const juce::String& message, const juce::String& yesText, std::function<void()> onYes);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    const Theme* theme = &modernTheme();
+
+private:
+    juce::String message;
+    std::function<void()> yesAction;
+    juce::ToggleButton yes, no;
+    juce::Rectangle<float> box;
+};
+
+//==============================================================================
 // Two-position switch in the title bar: Modern <-> Classic
 class LookSwitch : public juce::Component
 {
@@ -203,9 +222,14 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseEnter (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
 
 private:
-    enum class View { Single, Fusion, Flux, Aura, Generic, Idle };   // Generic = Fate, Heart, Mirror
+    enum class View { Single, Fusion, Flux, Aura, Generic, Idle };
+    void setHelp (juce::Component&, const juce::String& text);
+    loadout::ConfirmOverlay confirm;
+    std::array<loadout::ControlDef, 2> senseDefs;   // Sense's target menus, named after the linked stone   // Generic = Fate, Heart, Mirror
     enum class Page { Main, CoreA, CoreB };
 
     void timerCallback() override;
@@ -265,7 +289,8 @@ private:
     std::vector<std::unique_ptr<ComboAttachment>> modCombos;
     std::vector<std::unique_ptr<ButtonAttachment>> modButtons;
 
-    juce::ToggleButton panicButton { "PANIC" }, sizeButton { "100%" };
+    juce::ToggleButton panicButton { "PANIC" }, sizeButton { "100%" }, qualityButton { "HQ 2X" };
+    void updateQualityText();
     juce::Slider outputKnob;
     juce::Label outputLabel;
     std::unique_ptr<Attachment> outputAttachment;

@@ -90,8 +90,16 @@ inline RGB stoneLight (int type)
         case Ring:   return rgb (0xfff0b8);
         case Anchor: return rgb (0xe8e4dc);
         case Fate:   return rgb (0xffe090);
-        case Heart:  return rgb (0xff5070);
+        case Possess:  return rgb (0xff5070);
         case Mirror: return rgb (0xffffff);
+        case Frost:     return rgb (0xe8f6ff);
+        case Transform: return rgb (0xffc860);
+        case Growth:    return rgb (0x60e0a0);
+        case Recall:    return rgb (0xe0d0b8);
+        case Lens:      return rgb (0xfff0a0);
+        case Teleport:  return rgb (0x9a8cff);
+        case Morph:     return rgb (0x80f0d0);
+        case Sense:     return rgb (0xfff8ee);
         default:     return rgb (0xffffff);
     }
 }
@@ -266,7 +274,7 @@ inline juce::Image render (int type, int size)
                     c = mix (c, rgb (0xdde4f2), streak * 0.4f);
                     break;
                 }
-                case Heart: // ruby: clear deep red with a glowing core
+                case Possess: // ruby: clear deep red with a glowing core
                 {
                     c = mix (rgb (0x5a0614), rgb (0xe02848), std::pow (nz, 1.5f));
                     float f1, f2, id;
@@ -279,6 +287,61 @@ inline juce::Image render (int type, int size)
                     const float sky = 0.5f + 0.5f * (-ny);
                     c = mix (rgb (0x2a2d34), rgb (0xb4bac4), sky * sky);
                     c = mix (c, rgb (0x15171c), juce::jmax (0.0f, -0.2f - ny) * 1.5f);
+                    break;
+                }
+                case Frost: // clear quartz with frosty veils
+                {
+                    c = mix (rgb (0x9fb4c8), rgb (0xf4fbff), std::pow (nz, 0.8f));
+                    const float veil = fbm ({ p.x * 4.0f, p.y * 4.0f, p.z * 4.0f });
+                    c = mix (c, rgb (0xffffff), juce::jmax (0.0f, veil - 0.5f) * 1.4f);
+                    break;
+                }
+                case Transform: // tiger's eye: golden bands that catch the light
+                {
+                    const float band = 0.5f + 0.5f * std::sin (ny * 18.0f + f * 5.0f);
+                    c = mix (rgb (0x4a2a08), rgb (0xd49a3a), band);
+                    c = mix (c, rgb (0xffe0a0), std::pow (band, 10.0f) * (0.4f + 0.6f * juce::jmax (0.0f, -nx)));
+                    break;
+                }
+                case Growth: // malachite: rings of deep and bright green
+                {
+                    const float rings = 0.5f + 0.5f * std::sin (std::sqrt (nx * nx * 1.4f + (ny + 0.4f) * (ny + 0.4f)) * 26.0f + f * 4.0f);
+                    c = mix (rgb (0x06402a), rgb (0x2cc080), rings);
+                    break;
+                }
+                case Recall: // smoky quartz: warm grey-brown with soft clouds
+                {
+                    c = mix (rgb (0x2e241c), rgb (0x9a8670), std::pow (f, 1.2f) * 1.2f);
+                    const float cloud = fbm ({ p.x * 2.5f + 3.0f, p.y * 2.5f, p.z * 2.5f });
+                    c = mix (c, rgb (0xd8c8b0), juce::jmax (0.0f, cloud - 0.6f) * 1.3f);
+                    break;
+                }
+                case Lens: // citrine: clear golden yellow, brighter in the middle
+                {
+                    c = mix (rgb (0x8a5a08), rgb (0xffd860), std::pow (nz, 1.3f));
+                    float f1, f2, id;
+                    worley ({ p.x * 2.5f, p.y * 2.5f, p.z * 2.5f }, f1, f2, id);
+                    c = mul (c, 0.88f + 0.24f * id);
+                    break;
+                }
+                case Teleport: // tanzanite: violet-blue with fine grooves
+                {
+                    c = mix (rgb (0x1c1450), rgb (0x6a58d8), std::pow (nz, 1.1f));
+                    const float grooves = 0.5f + 0.5f * std::sin (std::sqrt (nx * nx + ny * ny) * 60.0f);
+                    c = mul (c, 0.85f + 0.2f * grooves);
+                    break;
+                }
+                case Morph: // alexandrite: teal that turns to plum across the stone
+                {
+                    c = mix (rgb (0x1a6a5c), rgb (0x7a2a6a), juce::jlimit (0.0f, 1.0f, 0.5f + 0.6f * nx + 0.3f * (f - 0.5f)));
+                    c = mix (c, rgb (0x8af0d8), std::pow (nz, 3.0f) * 0.3f);
+                    break;
+                }
+                case Sense: // pearl: soft cream with a gentle sheen
+                {
+                    c = mix (rgb (0xb8ae9e), rgb (0xfaf4ea), std::pow (nz, 0.7f));
+                    const float sheen = 0.5f + 0.5f * std::sin (f * 10.0f + nx * 3.0f);
+                    c = mix (c, rgb (0xf0d8e8), sheen * 0.15f);
                     break;
                 }
                 default:
